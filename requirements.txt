@@ -1,0 +1,11 @@
+fastapi>=0.110,<1
+pydantic>=2,<3
+python-dotenv>=1,<2
+uvicorn>=0.29,<1
+httpx>=0.27,<1
+pytest>=8,<9
+ruff>=0.6,<1
+
+# HelloAgents 1.0.0 is intentionally pinned to the audited upstream commit.
+# The framework is CC-BY-NC-SA-4.0; see docs/UPSTREAM.md.
+hello-agents @ git+https://github.com/jjyaoao/HelloAgents.git@5432566d01ea1c2095c4a717fe2a010aa1c3b0bd

@@ -1,0 +1,277 @@
+<!doctype html>
+<!--
+  RepoGuard 单页控制台结构。
+  HTML 只定义输入和展示容器；app.js 填充动态 Run/Finding，关键审批与路径安全全部在后端。
+  页面顺序对应两条业务链：持续编程会话，以及审查证据 → 人工审批 → 修复验证。
+  网页搜索只作为编程 Agent 的可选工具。
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="RepoGuard 代码审查、受控修复与持续编程控制台"
+    />
+    <title>RepoGuard · 审查与持续编程 Agent</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/app/styles.css" />
+  </head>
+  <body>
+    <!-- 顶栏只展示品牌和后端健康状态。 -->
+    <header class="topbar">
+      <a class="brand" href="/app/" aria-label="RepoGuard 首页">
+        <span class="brand-mark">RG</span>
+        <span>
+          <strong>RepoGuard</strong>
+          <small>Review & Coding Agent</small>
+        </span>
+      </a>
+      <div class="service-state" id="serviceState">
+        <span class="status-dot"></span>
+        <span>正在连接本地服务</span>
+      </div>
+    </header>
+
+    <main>
+    <!-- 同时展示审查模式和持续编程模式。 -->
+      <section class="hero">
+        <div>
+          <p class="eyebrow">EVIDENCE FIRST · APPROVAL GATED</p>
+          <h1>让代码审查有证据，<br />自动修复有边界。</h1>
+          <p class="hero-copy">
+            审查模式输出带文件、行号与证据的问题；编程模式可以持续追问、返工和测试。
+            两种模式都先在隔离 Worktree 中修改，验证通过并经用户确认后才写回原仓库。
+          </p>
+        </div>
+        <div class="trust-card">
+          <span>安全边界</span>
+          <strong>模型不能绕过隔离与验证</strong>
+          <p>审查只读 · 编程隔离 · 测试留痕 · 可安全撤销</p>
+        </div>
+      </section>
+
+      <!-- 一个编程会话绑定一个 Worktree，可多轮返工后统一写回。 -->
+      <section class="panel coding-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="section-kicker">CODING AGENT · 持续会话</p>
+            <h2>让 Agent 修改、测试并继续返工</h2>
+          </div>
+          <span class="status-chip" id="codingCapability">正在检查配置</span>
+        </div>
+
+        <form id="codingForm" class="coding-form">
+          <label class="field">
+            <span>已有 Git 仓库或普通空文件夹</span>
+            <input id="codingRepositoryInput" type="text" autocomplete="off"
+              placeholder="例如 C:\projects\my-python-service" required />
+            <small>空文件夹会自动建立本地 Git 基线，不会上传到网络。</small>
+          </label>
+          <label class="field field-wide">
+            <span>你希望完成什么</span>
+            <textarea id="codingInstructionInput" maxlength="8000"
+              placeholder="例如：给订单接口增加参数校验，并补上测试" required></textarea>
+          </label>
+          <div class="coding-options">
+            <label><input id="codingTestsToggle" type="checkbox" checked /> 运行测试</label>
+            <label><input id="codingRuffToggle" type="checkbox" /> 运行 Ruff</label>
+            <label><input id="codingWebToggle" type="checkbox" checked /> 必要时允许网页搜索</label>
+          </div>
+          <button class="button button-primary" id="codingStartButton" type="submit">
+            创建编程会话
+          </button>
+        </form>
+
+        <div class="coding-session hidden" id="codingSession">
+          <div class="coding-session-head">
+            <div>
+              <strong id="codingSessionTitle">编程会话</strong>
+              <small id="codingSessionMeta"></small>
+            </div>
+            <select id="codingSessionSelect" aria-label="选择历史编程会话"></select>
+          </div>
+          <div class="coding-messages" id="codingMessages" aria-live="polite"></div>
+          <div class="coding-result-grid">
+            <div>
+              <h3>验证与来源</h3>
+              <div id="codingChecks"></div>
+              <div id="codingSources"></div>
+            </div>
+            <div class="diff-shell">
+              <div class="diff-toolbar"><span>当前累计 Git Diff</span></div>
+              <pre><code id="codingDiff"></code></pre>
+            </div>
+          </div>
+          <form id="codingFollowupForm" class="coding-followup">
+            <textarea id="codingFollowupInput" maxlength="8000"
+              placeholder="可以继续返工，也可以直接问：这个函数为什么这样写？"></textarea>
+            <button class="button button-primary" type="submit">发送返工要求</button>
+          </form>
+          <div class="coding-actions">
+            <button class="button button-danger" id="codingApplyButton" type="button">
+              验证并写回原仓库
+            </button>
+            <button class="button button-secondary" id="codingUndoButton" type="button">
+              撤销已写回修改
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 左侧审查请求表单，右侧最近 Run；所有选项最终组成 ReviewRequest。 -->
+      <section class="workspace-grid">
+        <div class="panel control-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="section-kicker">01 · REVIEW TARGET</p>
+              <h2>发起代码审查</h2>
+            </div>
+            <button class="button button-secondary" id="prepareDemoButton" type="button">
+              准备示例仓库
+            </button>
+          </div>
+
+          <form id="reviewForm">
+            <label class="field field-wide">
+              <span>本地 Git 仓库路径</span>
+              <input
+                id="repositoryInput"
+                name="repository"
+                type="text"
+                autocomplete="off"
+                placeholder="例如 C:\projects\my-python-service"
+                required
+              />
+              <small>第一版仅审查本机 Python Git 仓库，不上传代码。</small>
+            </label>
+
+            <div class="field-row">
+              <label class="field">
+                <span>审查范围</span>
+                <select id="scopeSelect" name="scope">
+                  <option value="all">全部 Python 文件</option>
+                  <option value="changed">仅未提交的变更</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>执行引擎</span>
+                <select id="runtimeSelect" name="runtime">
+                  <option value="native">Native · 自研 Agent</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="toggle-row">
+              <span>
+                <strong>启用 Ruff 交叉检查</strong>
+                <small>将 Ruff 结果统一转换为结构化 Finding</small>
+              </span>
+              <input id="ruffToggle" type="checkbox" checked />
+              <span class="toggle" aria-hidden="true"></span>
+            </label>
+
+            <button class="button button-primary button-full" id="reviewButton" type="submit">
+              <span>开始只读审查</span>
+              <span aria-hidden="true">→</span>
+            </button>
+          </form>
+        </div>
+
+        <aside class="panel history-panel">
+          <div class="panel-heading compact">
+            <div>
+              <p class="section-kicker">RECENT RUNS</p>
+              <h2>最近任务</h2>
+            </div>
+            <button class="text-button" id="refreshRunsButton" type="button">刷新</button>
+          </div>
+          <div class="run-list" id="runList">
+            <div class="empty-mini">还没有审查记录</div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- 当前 ReviewRun 的主展示区；初始为空，app.js 收到结果后显示。 -->
+      <section class="panel result-panel" id="resultPanel">
+        <div class="result-empty" id="resultEmpty">
+          <div class="empty-icon">⌁</div>
+          <h2>等待一次真实审查</h2>
+          <p>你可以填写自己的仓库路径，或先点击“准备示例仓库”体验完整闭环。</p>
+        </div>
+
+        <div class="result-content hidden" id="resultContent">
+          <div class="result-header">
+            <div>
+              <p class="section-kicker">02 · REVIEW RUN</p>
+              <h2 id="runTitle">审查任务</h2>
+              <p class="run-meta" id="runMeta"></p>
+            </div>
+            <a class="button button-secondary" id="reportLink" href="#" target="_blank">
+              下载报告
+            </a>
+          </div>
+
+          <!-- 五阶段进度只反映后端状态，不在前端自行推进任务。 -->
+          <ol class="pipeline" id="pipeline">
+            <li data-stage="review"><span>1</span><strong>只读扫描</strong></li>
+            <li data-stage="evidence"><span>2</span><strong>证据归一化</strong></li>
+            <li data-stage="approval"><span>3</span><strong>人工审批</strong></li>
+            <li data-stage="repair"><span>4</span><strong>隔离修复</strong></li>
+            <li data-stage="verify"><span>5</span><strong>自动验证</strong></li>
+          </ol>
+
+          <div class="metrics" id="metrics"></div>
+
+          <!-- Finding 证据和显式审批入口。 -->
+          <div class="findings-section">
+            <div class="section-title-row">
+              <div>
+                <p class="section-kicker">03 · EVIDENCE</p>
+                <h3>结构化审查结论</h3>
+              </div>
+              <div class="approval-actions">
+                <span id="selectionHint">勾选可安全修复的问题</span>
+                <button class="button button-danger" id="approveButton" type="button" disabled>
+                  批准所选修复
+                </button>
+              </div>
+            </div>
+            <div class="finding-list" id="findingList"></div>
+          </div>
+
+          <!-- 只有后端返回 PatchResult 后才显示 Diff 与验证结果。 -->
+          <div class="patch-section hidden" id="patchSection">
+            <div class="section-title-row">
+              <div>
+                <p class="section-kicker">04 · VERIFIED PATCH</p>
+                <h3>补丁与验证结果</h3>
+              </div>
+              <span class="verification-badge" id="verificationBadge"></span>
+            </div>
+            <div class="check-list" id="checkList"></div>
+            <div class="diff-shell">
+              <div class="diff-toolbar">
+                <span>Git Diff</span>
+                <button class="text-button" id="copyDiffButton" type="button">复制</button>
+              </div>
+              <pre><code id="diffOutput"></code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 长操作期间的全局加载层，以及轻量结果 Toast。 -->
+    <div class="loading-overlay hidden" id="loadingOverlay" role="status" aria-live="polite">
+      <div class="loading-card">
+        <span class="spinner"></span>
+        <strong id="loadingTitle">正在分析仓库</strong>
+        <p id="loadingMessage">收集 Python 文件并生成可验证证据…</p>
+      </div>
+    </div>
+    <div class="toast hidden" id="toast" role="status"></div>
+
+    <script src="/app/app.js" defer></script>
+  </body>
+</html>

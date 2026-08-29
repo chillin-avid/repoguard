@@ -1,0 +1,261 @@
+{
+  "name": "RepoGuard Coding Agent Golden Set",
+  "version": "1.1",
+  "methodology": {
+    "swe_bench": "借鉴真实需求、仓库补丁和测试判定结构；本报告不是 SWE-bench 官方分数。",
+    "repoexec": "借鉴仓库上下文和可执行正确性原则。",
+    "humaneval": "借鉴隐藏功能测试，避免只迎合可见样例。",
+    "task_origin": "具体小仓库和题目由 RepoGuard 自建，以匹配无任意 Shell、无依赖安装的受控编程 Agent。",
+    "pilot_note": "1.0 试运行发现 G02 参数顺序、G06 数值类型描述有歧义；1.1 只澄清契约，不修改隐藏测试目标。"
+  },
+  "tasks": [
+    {
+      "id": "G01",
+      "category": "greenfield",
+      "instruction": "只创建 math_ops.py、cli.py 和 tests/test_math_ops.py。math_ops.py 实现 add(left, right) 与 subtract(left, right)；cli.py 接收 add 或 sub 以及两个整数并打印结果；测试覆盖正负数。不要搜索网页，运行验证后正式结束。",
+      "initial_files": {},
+      "allowed_files": ["math_ops.py", "cli.py", "tests/test_math_ops.py"],
+      "hidden_check": "from math_ops import add, subtract; assert add(7,-2)==5; assert subtract(-3,4)==-7"
+    },
+    {
+      "id": "G02",
+      "category": "greenfield",
+      "instruction": "创建 todo.py、storage.py、cli.py 和 tests/test_todo.py。todo.add_task(tasks, title) 返回加入非空标题后的新列表且不修改原列表，空标题抛 ValueError；todo.pending_count(tasks) 返回任务数；storage.save_tasks(path, tasks) 用 JSON 保存字符串列表，storage.load_tasks(path) 读取并返回列表。不要搜索网页，运行验证后结束。",
+      "initial_files": {},
+      "allowed_files": ["todo.py", "storage.py", "cli.py", "tests/test_todo.py"],
+      "hidden_check": "import tempfile; from pathlib import Path; from todo import add_task,pending_count; from storage import save_tasks,load_tasks; a=['A']; b=add_task(a,'B'); assert a==['A'] and b==['A','B'] and pending_count(b)==2; p=Path(tempfile.mkdtemp())/'t.json'; save_tasks(p,b); assert load_tasks(p)==b"
+    },
+    {
+      "id": "G03",
+      "category": "greenfield",
+      "instruction": "只创建 converter.py、cli.py 和 tests/test_converter.py。实现 celsius_to_fahrenheit 与 fahrenheit_to_celsius，支持整数和小数；cli.py 提供 c2f、f2c 两种模式。不要搜索网页，运行验证后结束。",
+      "initial_files": {},
+      "allowed_files": ["converter.py", "cli.py", "tests/test_converter.py"],
+      "hidden_check": "from converter import celsius_to_fahrenheit,fahrenheit_to_celsius; assert celsius_to_fahrenheit(-40)==-40; assert round(fahrenheit_to_celsius(98.6),2)==37.0"
+    },
+    {
+      "id": "G04",
+      "category": "greenfield",
+      "instruction": "创建 text_stats.py、report.py 和 tests/test_text_stats.py。text_stats.word_count 按空白统计单词；top_words(text, limit) 忽略大小写和常见标点，返回 (单词, 次数) 列表，先按次数降序、同次数按单词升序。report.py 输出可读摘要。不要搜索网页，运行验证后结束。",
+      "initial_files": {},
+      "allowed_files": ["text_stats.py", "report.py", "tests/test_text_stats.py"],
+      "hidden_check": "from text_stats import word_count,top_words; assert word_count(' a  b\\nc ')==3; assert top_words('Beta, alpha beta! ALPHA gamma',2)==[('alpha',2),('beta',2)]"
+    },
+    {
+      "id": "G05",
+      "category": "greenfield",
+      "instruction": "创建 inventory.py、report.py 和 tests/test_inventory.py。库存项是包含 name、price、quantity 的字典；实现 total_value(items) 和 low_stock(items, threshold)，后者返回数量小于等于阈值的名称并按名称排序。不要搜索网页，运行验证后结束。",
+      "initial_files": {},
+      "allowed_files": ["inventory.py", "report.py", "tests/test_inventory.py"],
+      "hidden_check": "from inventory import total_value,low_stock; xs=[{'name':'B','price':2.5,'quantity':2},{'name':'A','price':3,'quantity':1}]; assert total_value(xs)==8.0; assert low_stock(xs,2)==['A','B']"
+    },
+    {
+      "id": "G06",
+      "category": "greenfield",
+      "instruction": "创建 sales.py、cli.py 和 tests/test_sales.py。sales.summarize(rows) 接收包含 product、quantity、unit_price 的字典列表，quantity 和 unit_price 可能是 CSV 字符串或数字，计算前需要转为数值，返回每个商品的销售额字典；sales.grand_total(rows) 返回总销售额。cli.py 能读取 CSV。不要搜索网页，运行验证后结束。",
+      "initial_files": {},
+      "allowed_files": ["sales.py", "cli.py", "tests/test_sales.py"],
+      "hidden_check": "from sales import summarize,grand_total; rows=[{'product':'A','quantity':'2','unit_price':'3.5'},{'product':'A','quantity':1,'unit_price':2},{'product':'B','quantity':3,'unit_price':1}]; assert summarize(rows)=={'A':9.0,'B':3.0}; assert grand_total(rows)==12.0"
+    },
+    {
+      "id": "F01",
+      "category": "feature",
+      "instruction": "在 pricing.py 增加 apply_coupon(total, code)：SAVE10 打九折、LESS5 减 5 但最低为 0、未知或空 code 保持原价。不要修改测试和其他文件，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "pricing.py": "def subtotal(prices):\n    return sum(prices)\n",
+        "tests/test_pricing.py": "from pricing import subtotal\n\ndef test_subtotal():\n    assert subtotal([2, 3]) == 5\n"
+      },
+      "allowed_files": ["pricing.py"],
+      "hidden_check": "from pricing import apply_coupon; assert apply_coupon(100,'SAVE10')==90; assert apply_coupon(3,'LESS5')==0; assert apply_coupon(7,'NOPE')==7"
+    },
+    {
+      "id": "F02",
+      "category": "feature",
+      "instruction": "为图书服务增加借阅和归还。Book 有 title、available，Member 有 name、borrowed 列表；service.borrow(book, member) 成功时更新双方状态，重复借阅抛 ValueError；return_book 做相反操作，未借阅时抛 ValueError。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "models.py": "class Book:\n    def __init__(self, title):\n        self.title = title\n        self.available = True\n\nclass Member:\n    def __init__(self, name):\n        self.name = name\n        self.borrowed = []\n",
+        "service.py": "from models import Book, Member\n",
+        "tests/test_models.py": "from models import Book, Member\n\ndef test_defaults():\n    assert Book('A').available\n    assert Member('M').borrowed == []\n"
+      },
+      "allowed_files": ["service.py"],
+      "hidden_check": "from models import Book,Member; from service import borrow,return_book; b=Book('A'); m=Member('M'); borrow(b,m); assert not b.available and m.borrowed==[b]; return_book(b,m); assert b.available and m.borrowed==[]"
+    },
+    {
+      "id": "F03",
+      "category": "feature",
+      "instruction": "扩展 config.py：实现 load_config(path, environ=None)，先读取 JSON 对象，再用 environ 中 APP_HOST 和 APP_PORT 覆盖同名的小写 host、port，其中 port 转成整数；未传 environ 时使用 os.environ。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "config.py": "import json\n\ndef read_json(path):\n    with open(path, encoding='utf-8') as stream:\n        return json.load(stream)\n",
+        "tests/test_config.py": "import json\nfrom config import read_json\n\ndef test_read_json(tmp_path):\n    p=tmp_path/'c.json'; p.write_text(json.dumps({'host':'x'}), encoding='utf-8')\n    assert read_json(p)['host']=='x'\n"
+      },
+      "allowed_files": ["config.py"],
+      "hidden_check": "import json,tempfile; from pathlib import Path; from config import load_config; p=Path(tempfile.mkdtemp())/'c.json'; p.write_text(json.dumps({'host':'old','port':1}),encoding='utf-8'); assert load_config(p,{'APP_HOST':'new','APP_PORT':'8080'})=={'host':'new','port':8080}"
+    },
+    {
+      "id": "F04",
+      "category": "feature",
+      "instruction": "在 parser.py 增加 count_levels(lines)。每行格式为 LEVEL: message，LEVEL 大小写不敏感；只统计 DEBUG、INFO、WARNING、ERROR，空行和错误格式忽略，返回包含四个键的计数字典。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "parser.py": "def parse_line(line):\n    level, message = line.split(':', 1)\n    return level.strip(), message.strip()\n",
+        "tests/test_parser.py": "from parser import parse_line\n\ndef test_parse_line():\n    assert parse_line('INFO: ok') == ('INFO','ok')\n"
+      },
+      "allowed_files": ["parser.py"],
+      "hidden_check": "from parser import count_levels; assert count_levels(['INFO: a','error: b','bad','DEBUG: c','INFO: d'])=={'DEBUG':1,'INFO':2,'WARNING':0,'ERROR':1}"
+    },
+    {
+      "id": "F05",
+      "category": "feature",
+      "instruction": "在 accounts.py 增加 transfer(source, target, amount)。Account 有 balance 和 transactions；金额必须大于 0 且余额足够，否则抛 ValueError 且双方状态不变；成功后更新余额，并分别追加 ('debit', amount) 与 ('credit', amount)。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "accounts.py": "class Account:\n    def __init__(self, balance=0):\n        self.balance = balance\n        self.transactions = []\n",
+        "tests/test_accounts.py": "from accounts import Account\n\ndef test_account_default():\n    assert Account().balance == 0\n"
+      },
+      "allowed_files": ["accounts.py"],
+      "hidden_check": "from accounts import Account,transfer; a=Account(10); b=Account(2); transfer(a,b,4); assert (a.balance,b.balance)==(6,6); assert a.transactions==[('debit',4)] and b.transactions==[('credit',4)];\ntry: transfer(a,b,99)\nexcept ValueError: pass\nelse: raise AssertionError(); assert (a.balance,b.balance)==(6,6)"
+    },
+    {
+      "id": "F06",
+      "category": "feature",
+      "instruction": "扩展 schedule.py：实现 has_conflict(slots)，slots 是 (start, end) 数字区间；区间按左闭右开处理，相邻如 (1,2) 和 (2,3) 不冲突；非法区间 start>=end 抛 ValueError。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "schedule.py": "def duration(slot):\n    start, end = slot\n    return end - start\n",
+        "tests/test_schedule.py": "from schedule import duration\n\ndef test_duration():\n    assert duration((2,5)) == 3\n"
+      },
+      "allowed_files": ["schedule.py"],
+      "hidden_check": "from schedule import has_conflict; assert not has_conflict([(1,2),(2,3)]); assert has_conflict([(1,3),(2,4)]);\ntry: has_conflict([(2,2)])\nexcept ValueError: pass\nelse: raise AssertionError()"
+    },
+    {
+      "id": "F07",
+      "category": "feature",
+      "instruction": "扩展 serializer.py 的 dumps(value)，让 datetime.date 和 datetime.datetime 自动转成 ISO 字符串，同时保持普通 JSON 数据行为；不支持的其他对象仍由 json.dumps 抛 TypeError。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "serializer.py": "import json\n\ndef dumps(value):\n    return json.dumps(value, sort_keys=True)\n",
+        "tests/test_serializer.py": "from serializer import dumps\n\ndef test_dict():\n    assert dumps({'b':1,'a':2}) == '{\"a\": 2, \"b\": 1}'\n"
+      },
+      "allowed_files": ["serializer.py"],
+      "hidden_check": "from datetime import date,datetime; import json; from serializer import dumps; x=json.loads(dumps({'d':date(2024,1,2),'t':datetime(2024,1,2,3,4,5)})); assert x=={'d':'2024-01-02','t':'2024-01-02T03:04:05'}"
+    },
+    {
+      "id": "F08",
+      "category": "feature",
+      "instruction": "为 cache.py 的 Cache 增加 TTL。构造函数接收 clock 可调用对象，默认 time.monotonic；set(key,value,ttl=None) 保存值，ttl<=0 抛 ValueError；get 在未过期时返回值，过期或不存在返回 default。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "cache.py": "class Cache:\n    def __init__(self):\n        self._values = {}\n\n    def set(self, key, value):\n        self._values[key] = value\n\n    def get(self, key, default=None):\n        return self._values.get(key, default)\n",
+        "tests/test_cache.py": "from cache import Cache\n\ndef test_basic():\n    c=Cache(); c.set('a',1); assert c.get('a')==1\n"
+      },
+      "allowed_files": ["cache.py"],
+      "hidden_check": "from cache import Cache; now=[10.0]; c=Cache(clock=lambda:now[0]); c.set('a',1,ttl=5); assert c.get('a')==1; now[0]=15.0; assert c.get('a','x')=='x'; c.set('b',2); now[0]=99; assert c.get('b')==2"
+    },
+    {
+      "id": "R01",
+      "category": "refactor",
+      "instruction": "重构 notifications.py：新增 Dispatcher 类，构造函数接收 email_sender 和 sms_sender，send(channel, recipient, message) 分派 email/sms，未知渠道抛 ValueError；保留现有 send_email、send_sms 函数兼容。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "notifications.py": "def send_email(sender, recipient, message):\n    return sender(recipient, message)\n\ndef send_sms(sender, recipient, message):\n    return sender(recipient, message)\n",
+        "tests/test_notifications.py": "from notifications import send_email\n\ndef test_wrapper():\n    assert send_email(lambda a,b:(a,b),'x','m') == ('x','m')\n"
+      },
+      "allowed_files": ["notifications.py"],
+      "hidden_check": "from notifications import Dispatcher,send_sms; calls=[]; d=Dispatcher(lambda r,m:calls.append(('e',r,m)),lambda r,m:calls.append(('s',r,m))); d.send('email','a','m'); d.send('sms','b','n'); assert calls==[('e','a','m'),('s','b','n')]; assert send_sms(lambda r,m:'ok','x','y')=='ok'"
+    },
+    {
+      "id": "R02",
+      "category": "refactor",
+      "instruction": "重构 slug.py：新增 Slugger(separator='-') 类及 make(text) 方法，支持自定义分隔符；连续非字母数字视为一个分隔符并去掉首尾分隔符，结果小写。保留 make_slug(text) 原接口。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "slug.py": "import re\n\ndef make_slug(text):\n    return re.sub(r'[^a-z0-9]+','-',text.lower()).strip('-')\n",
+        "tests/test_slug.py": "from slug import make_slug\n\ndef test_slug():\n    assert make_slug('Hello World') == 'hello-world'\n"
+      },
+      "allowed_files": ["slug.py"],
+      "hidden_check": "from slug import Slugger,make_slug; assert Slugger('_').make(' A  B+c ')=='a_b_c'; assert make_slug('X / Y')=='x-y'"
+    },
+    {
+      "id": "R03",
+      "category": "refactor",
+      "instruction": "把 orders.py 的订单校验拆到新文件 validation.py，但保持 orders.total(items) 的公开接口不变。items 是 price、quantity 字典列表，空列表、负价格或非正数量抛 ValueError；合法时返回总价。只允许修改 orders.py 和创建 validation.py，不要改测试或搜索网页，运行验证后结束。",
+      "initial_files": {
+        "orders.py": "def total(items):\n    if not items:\n        raise ValueError('empty')\n    result=0\n    for item in items:\n        if item['price'] < 0 or item['quantity'] <= 0:\n            raise ValueError('invalid')\n        result += item['price'] * item['quantity']\n    return result\n",
+        "tests/test_orders.py": "from orders import total\n\ndef test_total():\n    assert total([{'price':2,'quantity':3}]) == 6\n"
+      },
+      "allowed_files": ["orders.py", "validation.py"],
+      "hidden_check": "from orders import total; from validation import validate_items; x=[{'price':2.5,'quantity':2}]; assert validate_items(x) is None and total(x)==5.0;\nfor bad in ([],[{'price':-1,'quantity':1}],[{'price':1,'quantity':0}]):\n try: total(bad)\n except ValueError: pass\n else: raise AssertionError()"
+    },
+    {
+      "id": "R04",
+      "category": "refactor",
+      "instruction": "扩展 repository.py：新增 iter_active(records) 生成器，惰性产出 active 为真或缺省的记录；原 list_active(records) 保持兼容并基于 iter_active 返回列表。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "repository.py": "def list_active(records):\n    return [item for item in records if item.get('active', True)]\n",
+        "tests/test_repository.py": "from repository import list_active\n\ndef test_list():\n    assert list_active([{'id':1},{'id':2,'active':False}]) == [{'id':1}]\n"
+      },
+      "allowed_files": ["repository.py"],
+      "hidden_check": "from types import GeneratorType; from repository import iter_active,list_active; xs=[{'id':1},{'id':2,'active':False},{'id':3,'active':True}]; g=iter_active(xs); assert isinstance(g,GeneratorType); assert [x['id'] for x in g]==[1,3]; assert [x['id'] for x in list_active(xs)]==[1,3]"
+    },
+    {
+      "id": "B01",
+      "category": "bugfix",
+      "instruction": "修复 pagination.py 的 page_count：总数为 0 时返回 0，否则向上取整；page_size<=0 抛 ValueError。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "pagination.py": "def page_count(total, page_size):\n    return total // page_size\n",
+        "tests/test_pagination.py": "from pagination import page_count\n\ndef test_exact():\n    assert page_count(10,5)==2\n"
+      },
+      "allowed_files": ["pagination.py"],
+      "hidden_check": "from pagination import page_count; assert page_count(0,5)==0; assert page_count(11,5)==3;\ntry: page_count(1,0)\nexcept ValueError: pass\nelse: raise AssertionError()"
+    },
+    {
+      "id": "B02",
+      "category": "bugfix",
+      "instruction": "修复 intervals.py 的 overlaps，区间使用左闭右开语义：相邻边界不算重叠，真正交叉才算；每个区间 start>=end 时抛 ValueError。不要改测试，不要搜索网页，运行验证后结束。",
+      "initial_files": {
+        "intervals.py": "def overlaps(left, right):\n    return left[1] >= right[0] and right[1] >= left[0]\n",
+        "tests/test_intervals.py": "from intervals import overlaps\n\ndef test_overlap():\n    assert overlaps((1,3),(2,4))\n"
+      },
+      "allowed_files": ["intervals.py"],
+      "hidden_check": "from intervals import overlaps; assert not overlaps((1,2),(2,3)); assert overlaps((1,3),(2,4));\ntry: overlaps((2,2),(3,4))\nexcept ValueError: pass\nelse: raise AssertionError()"
+    },
+    {
+      "id": "W01",
+      "category": "web_required",
+      "instruction": "必须先调用 search_web 查阅 Python 官方 tomllib 文档，再完成 loader.py 的 load_toml(path)：按官方要求打开文件并返回解析后的字典。只修改 loader.py，不改测试；运行验证后结束。",
+      "initial_files": {
+        "loader.py": "def load_toml(path):\n    raise NotImplementedError\n",
+        "tests/test_loader.py": "from loader import load_toml\n\ndef test_load(tmp_path):\n    p=tmp_path/'a.toml'; p.write_text('name = \"demo\"',encoding='utf-8')\n    assert load_toml(p)['name']=='demo'\n"
+      },
+      "allowed_files": ["loader.py"],
+      "hidden_check": "import tempfile; from pathlib import Path; from loader import load_toml; p=Path(tempfile.mkdtemp())/'x.toml'; p.write_bytes(b'[tool]\\ncount = 3\\nenabled = true\\n'); assert load_toml(p)=={'tool':{'count':3,'enabled':True}}",
+      "require_search": true
+    },
+    {
+      "id": "W02",
+      "category": "web_required",
+      "instruction": "必须先调用 search_web 查阅 Python 官方 zoneinfo 文档，再实现 timezone_utils.convert_iso(value, target_zone)。value 是带 UTC 偏移的 ISO 时间字符串，返回转换到目标 IANA 时区后的 ISO 字符串；无效时区正常抛异常。只修改 timezone_utils.py，不改测试，验证后结束。",
+      "initial_files": {
+        "timezone_utils.py": "def convert_iso(value, target_zone):\n    raise NotImplementedError\n",
+        "tests/test_timezone_utils.py": "from timezone_utils import convert_iso\n\ndef test_utc():\n    assert convert_iso('2024-01-01T00:00:00+00:00','UTC').endswith('+00:00')\n"
+      },
+      "allowed_files": ["timezone_utils.py"],
+      "hidden_check": "from timezone_utils import convert_iso; assert convert_iso('2024-01-15T12:00:00+00:00','Asia/Shanghai')=='2024-01-15T20:00:00+08:00'; assert convert_iso('2024-07-01T12:00:00+00:00','America/New_York')=='2024-07-01T08:00:00-04:00'",
+      "require_search": true
+    },
+    {
+      "id": "M01",
+      "category": "multi_turn",
+      "instruction": "创建 users.py 和 tests/test_users.py。实现 add_user(users, name)，返回加入名称后的新列表且不修改原列表；运行验证后结束。",
+      "follow_up": "继续返工：名称去掉首尾空格后不能为空，并且忽略大小写禁止重复；不合法时抛 ValueError。更新原测试，运行验证后结束。",
+      "initial_files": {},
+      "allowed_files": ["users.py", "tests/test_users.py"],
+      "hidden_check": "from users import add_user; a=['Alice']; b=add_user(a,' Bob '); assert a==['Alice'] and b==['Alice','Bob'];\nfor name in ('  ','ALICE'):\n try: add_user(a,name)\n except ValueError: pass\n else: raise AssertionError()"
+    },
+    {
+      "id": "M02",
+      "category": "multi_turn",
+      "instruction": "在 formatter.py 增加 format_rows(rows)，把字典列表格式化为带表头的逗号分隔文本，列顺序按第一行键顺序；不要改测试，运行验证后结束。",
+      "follow_up": "需求改变：分隔符改成分号，而且所有列名必须按字母升序；仍保留末尾换行。只修改 formatter.py，重新验证后结束。",
+      "initial_files": {
+        "formatter.py": "def format_value(value):\n    return '' if value is None else str(value)\n",
+        "tests/test_formatter.py": "from formatter import format_value\n\ndef test_none():\n    assert format_value(None)==''\n"
+      },
+      "allowed_files": ["formatter.py"],
+      "hidden_check": "from formatter import format_rows; rows=[{'b':2,'a':1},{'b':4,'a':3}]; assert format_rows(rows)=='a;b\\n1;2\\n3;4\\n'"
+    }
+  ]
+}
