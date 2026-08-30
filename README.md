@@ -8,11 +8,11 @@ RepoGuard 是一个自研仓库级代码审查与受控修复项目，并增加�
 Git Diff 写回原仓库。模型不能直接操作原仓库，写回后还可以在文件未被继续修改时安全撤销。
 编程模式则让一个会话持续使用同一隔离 Worktree，用户可以反复追问和返工，满意后再验证写回。
 
-当前版本是可运行的 `v0.1.0`，重点是把安全闭环做真实，而不是堆很多尚未完成的功能。
+当前可运行版本为 `v0.1.0`，围绕证据化审查、显式审批、隔离修复、自动验证与安全写回构建完整闭环。
 
-## 一句话业务价值
+## 核心价值
 
-它解决的不是“让模型随便帮我改代码”，而是团队在合并 Python 代码前遇到的三个问题：
+面向团队合并 Python 代码前的审查与修复场景，RepoGuard 聚焦三个工程问题：
 
 1. 审查结论缺少文件、行号和证据，容易产生幻觉或误报。
 2. 自动修复直接作用于开发仓库，权限和副作用不可控。
@@ -145,7 +145,7 @@ Swagger 页面可直接调用：
 
 ## 持续编程模式怎样工作
 
-编程模式不是固定步骤的脚本。模型可以根据用户目标自主决定先列目录、读取文件、搜索代码、
+编程模式采用 Agent 自主工具调用。模型可以根据用户目标决定先列目录、读取文件、搜索代码、
 加载本地 Skill，或者在本地资料不足时搜索网页。它只能调用 RepoGuard 提供的白名单工具，
 不能获得任意 Shell，也不能访问隔离 Worktree 外的文件。
 
@@ -163,7 +163,7 @@ Swagger 页面可直接调用：
 网页搜索只是其中一个可选工具，不再单独运行研究 Agent。会话超过消息上限时，程序会把较早
 内容压缩为摘要并保留最近消息；代码状态、Diff 和验证结果仍独立保存，不依赖模型“记住”。
 第一版定位为 Python 优先，只修改常见文本文件，不开放任意命令、依赖安装、文件删除和二进制修改。
-为避免意外记录密钥和虚拟环境，非空且不是 Git 仓库的文件夹仍会被拒绝。
+为避免意外记录密钥和虚拟环境，非空且未初始化为 Git 仓库的文件夹会被拒绝。
 如果模型在修改任务中提前只返回文字，程序会在总轮数限制内自动提醒一次继续修改和验证；
 用户确实只是在提问时，模型通过 `finish_answer` 正常结束，不会为了回答问题强行改代码。
 
@@ -220,9 +220,9 @@ Claude Agent SDK + DeepSeek 官方 Anthropic-compatible API
 确定性 Finding + Agent 语义 Finding + 已验证 Patch
 ```
 
-这里复用的是 GitWorkspace、ProjectPolicyAnalyzer、RuffAnalyzer 等框架中立组件，不是
-NativeReviewRuntime 的最终结果。只有 SDK、网络或模型链路失败时，Runtime 才直接
-调用同一组确定性分析器兜底，并明确记录 claude_sdk.degraded。
+GitWorkspace、ProjectPolicyAnalyzer、RuffAnalyzer 提供框架中立的底层能力，正常路径由
+各 Runtime 通过工具调用完成分析。SDK、网络或模型链路失败时，Runtime 才直接调用同一组
+确定性分析器兜底，并明确记录 claude_sdk.degraded。
 
 三套实现的同仓库 Smoke Test、耗时和一致性门禁见
 [docs/RUNTIME_COMPARISON.md](docs/RUNTIME_COMPARISON.md)。
@@ -243,11 +243,11 @@ JSON 明细和 Markdown 摘要默认写入 `data/benchmarks/`。改造后的测�
 
 ## HelloAgents 在哪里
 
-RepoGuard 的审查、审批、修复、持续编程和网页搜索主链都不依赖 HelloAgents。当前只保留一处
+RepoGuard 自身实现审查、审批、修复、持续编程和网页搜索核心链路，并为 HelloAgents 保留一处
 可选适配：
 
-`repoguard/helloagents_adapter.py` 可以把只读审查注册为 HelloAgents 1.0 工具，但不是默认
-Runtime，也不参与持续编程模式。这个适配器用于说明框架接入能力，快速阅读项目时可跳过。
+`repoguard/helloagents_adapter.py` 可以把只读审查注册为 HelloAgents 1.0 工具；默认 Runtime
+与持续编程链路保持独立。该适配器用于展示框架接入能力。
 
 依赖固定到已审计提交，避免 main 更新后接口突然变化：
 
@@ -305,20 +305,20 @@ python -m repoguard.coding_benchmark
 ```
 
 结果见 [docs/CODING_AGENT_GOLDEN_RESULTS.md](docs/CODING_AGENT_GOLDEN_RESULTS.md)。任务结构借鉴
-SWE-bench，执行正确性与隐藏检查借鉴 RepoExec、HumanEval；具体仓库由项目自建，因此不冒充
-上述公开数据集的官方分数。
+SWE-bench，执行正确性与隐藏检查借鉴 RepoExec、HumanEval；具体仓库由项目自建，结果仅代表
+本项目的自建任务集，不作为上述公开数据集的官方分数。
 
 ## 当前边界
 
 - 审查模式只支持 Python；编程模式为 Python 优先，并允许修改常见文本文件。
-- 目前不是 PR 平台插件，需要输入本地仓库路径。
-- 语义级业务 Bug 仍需要模型和人工复核；第一版不会为了“显得智能”伪造这部分。
-- 确定性修复目录刻意很小，复杂修复应走“生成 Patch → 人工确认 → 验证”新阶段。
-- Memory 是提交绑定的 JSON 项目记忆，不是向量数据库。
+- 当前通过本地仓库路径接入，PR 平台插件列入后续集成计划。
+- 语义级业务 Bug 仍需模型与人工复核；当前版本仅报告具有可验证代码证据的问题。
+- 确定性修复仅覆盖具备安全白名单的规则；复杂修复采用“生成 Patch → 人工确认 → 验证”流程。
+- Memory 当前采用提交绑定的 JSON 项目记忆，向量化召回列入后续扩展计划。
 - 三份本地 Skill 通过唯一的只读 `load_skill` 工具按需进入模型上下文；Claude SDK 下复用为进程内 MCP 工具。
 - 网页搜索由编程 Agent 按需调用；搜索结果只作参考，不能绕过本地验证。
 - 编程模式暂不开放任意 Shell、依赖安装、文件删除和二进制修改。
-- 还没有并发任务队列、持久化数据库、登录和多租户权限。
+- 并发任务队列、持久化数据库、登录和多租户权限列入后续工程化扩展计划。
 
 架构设计、数据流和后续演进方向见
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
