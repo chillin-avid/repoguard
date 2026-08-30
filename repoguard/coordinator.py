@@ -21,10 +21,11 @@ from .pipeline import ReviewService
 from .report import localized_finding_copy, write_report
 
 
-class CoordinatorReadTools:
-    """给中心 Agent 提供只读结构化工具，禁止它直接修改 Finding 或仓库。"""
+class CoordinatorAgentTools:
+    """中心 Agent 的结构化读取、修复委派、返工和撤销工具。"""
 
-    def __init__(self, run: ReviewRun) -> None:
+    def __init__(self, service: ReviewService, run: ReviewRun) -> None:
+        self.service = service
         self.run = run
         self.finished = False
         self.answer = ""
@@ -55,6 +56,20 @@ class CoordinatorReadTools:
                 {"finding_id": {"type": "string"}},
             ),
             spec("get_patch_status", "读取真实 Diff、审批编号和验证状态。", {}),
+            spec(
+                "delegate_repair",
+                "按 finding_id 调用修复 Agent；验证通过后直接写回，不需要二次确认。",
+                {
+                    "finding_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "minItems": 1,
+                    },
+                    "instruction": {"type": "string"},
+                    "custom_repair": {"type": "boolean"},
+                },
+            ),
+            spec("undo_repair", "撤销当前已写回的修复。", {}),
             spec(
                 "finish_answer",
                 "使用已经读取的结构化证据结束本轮中文回答。",
@@ -95,6 +110,73 @@ class CoordinatorReadTools:
             return {
                 "status": self.run.status.value,
                 "patch": patch.model_dump(mode="json") if patch else None,
+            }
+        if name == "delegate_repair":
+            finding_ids = [
+                str(item).strip()
+                for item in (args.get("finding_ids") or [])
+                if str(item).strip()
+            ]
+            instruction = str(args.get("instruction") or "").strip()
+            if not finding_ids:
+                raise ValueError("delegate_repair requires at least one finding_id")
+            known = {item.finding_id for item in self.run.findings}
+            unknown = sorted(set(finding_ids) - known)
+            if unknown:
+                raise KeyError(f"Unknown finding IDs: {', '.join(unknown)}")
+            approval = ApprovalRequest(
+                finding_ids=list(dict.fromkeys(finding_ids)),
+                run_tests=True,
+                run_ruff=self.run.request.include_ruff,
+            )
+            try:
+                if self.run.status.value == "fixed":
+                    self.run = self.service.revise_fix(
+                        self.run.run_id,
+                        approval,
+                        repair_instruction=instruction,
+                    )
+                    action = "revised"
+                else:
+                    self.run = self.service.approve_and_fix(
+                        self.run.run_id,
+                        approval,
+                        repair_instruction=instruction,
+                        force_agent_patch=bool(args.get("custom_repair", False)),
+                    )
+                    action = "repaired"
+            except Exception as exc:
+                self.run = self.service.get(self.run.run_id)
+                return {
+                    "action": "repair_failed",
+                    "status": self.run.status.value,
+                    "error": str(exc)[:2000],
+                }
+            patch = self.run.patch
+            return {
+                "action": action,
+                "status": self.run.status.value,
+                "finding_ids": finding_ids,
+                "verification_passed": bool(
+                    patch and patch.verification and patch.verification.passed
+                ),
+                "applied_to_repository": bool(patch and patch.applied_to_repository),
+                "changed_files": patch.changed_files if patch else [],
+            }
+        if name == "undo_repair":
+            try:
+                self.run = self.service.undo_fix(self.run.run_id)
+            except Exception as exc:
+                self.run = self.service.get(self.run.run_id)
+                return {
+                    "status": self.run.status.value,
+                    "reverted": False,
+                    "error": str(exc)[:2000],
+                }
+            return {
+                "status": self.run.status.value,
+                "reverted": bool(self.run.patch and self.run.patch.reverted),
+                "changed_files": self.run.patch.changed_files if self.run.patch else [],
             }
         if name == "finish_answer":
             answer = str(args.get("answer") or "").strip()
@@ -221,7 +303,7 @@ class ReviewCoordinator:
         return self._persist(run)
 
     def answer(self, run_id: str, request: ReviewFollowupRequest) -> ReviewRun:
-        """读取结构化 Finding、Diff 和验证结果回答追问，且不触发代码修改。"""
+        """在同一对话中解释、委派修复、返工或撤销。"""
 
         run = self.service.get(run_id)
         selected = self._validate_finding_ids(run, request.finding_ids)
@@ -234,11 +316,10 @@ class ReviewCoordinator:
             )
         )
         try:
-            answer = (
-                self._model_answer(run, request, selected)
-                if _coordinator_model_enabled() and model_configured("NATIVE_AGENT")
-                else self._fallback_answer(run, request.message, selected)
-            )
+            if _coordinator_model_enabled() and model_configured("NATIVE_AGENT"):
+                answer, run = self._model_answer(run, request, selected)
+            else:
+                answer, run = self._fallback_action(run, request, selected)
         except Exception as exc:
             run.events.append(
                 RuntimeEvent(
@@ -263,17 +344,19 @@ class ReviewCoordinator:
         run: ReviewRun,
         request: ReviewFollowupRequest,
         selected: list[str],
-    ) -> str:
-        """运行受只读工具限制的中心 Agent Function Calling 循环。"""
+    ) -> tuple[str, ReviewRun]:
+        """运行中心 Agent Function Calling 循环。"""
 
-        tools = CoordinatorReadTools(run)
+        tools = CoordinatorAgentTools(self.service, run)
         recent = [item.model_dump(mode="json") for item in run.coordinator_messages[-8:]]
         conversation = OpenAIAgentConversation(
             prefix="NATIVE_AGENT",
             system_prompt=(
-                "你是 RepoGuard 中心协调 Agent，只负责解释结构化审查、补丁和验证结果。"
+                "你是 RepoGuard 中心协调 Agent，负责理解用户意图并调用审查修复工具。"
                 "先调用工具读取真实数据；涉及具体问题时必须按 finding_id 调用 get_finding。"
-                "不得遗漏、合并、修改 Finding，不得声称已经执行工具结果之外的修复或验证。"
+                "用户明确要求修复或返工时直接调用 delegate_repair，不得再次要求确认；"
+                "用户明确要求撤销时调用 undo_repair。指定新改法时 custom_repair=true。"
+                "仅提问时读取证据后回答，不得声称执行了工具结果之外的操作。"
                 "回答完成后必须调用 finish_answer。"
             ),
             user_prompt=(
@@ -293,10 +376,39 @@ class ReviewCoordinator:
             if tools.finished:
                 break
         if tools.answer:
-            return tools.answer
+            return tools.answer, tools.run
         if conversation.last_text.strip():
-            return conversation.last_text.strip()[:8000]
+            return conversation.last_text.strip()[:8000], tools.run
         raise RuntimeError("Coordinator Agent returned no answer")
+
+    def _fallback_action(
+        self,
+        run: ReviewRun,
+        request: ReviewFollowupRequest,
+        selected: list[str],
+    ) -> tuple[str, ReviewRun]:
+        question = request.message
+        if any(word in question for word in ("撤销", "回退", "恢复修改前")):
+            reverted = self.service.undo_fix(run.run_id)
+            return "已撤销本轮写回，仓库已恢复到修复前版本。", reverted
+        repair_words = ("修复", "重新改", "重做", "改一下", "换一种")
+        question_words = ("为什么", "怎么", "如何", "是否", "能否", "解释", "原理")
+        ids = selected or self._ids_mentioned_in_question(run, question)
+        if (
+            ids
+            and any(word in question for word in repair_words)
+            and not any(word in question for word in question_words)
+        ):
+            approval = ApprovalRequest(
+                finding_ids=ids,
+                run_tests=True,
+                run_ruff=run.request.include_ruff,
+            )
+            if run.status.value == "fixed":
+                raise RuntimeError("中心模型不可用，无法理解并执行自定义返工要求")
+            repaired = self.service.approve_and_fix(run.run_id, approval)
+            return self._completion_message(repaired), repaired
+        return self._fallback_answer(run, question, selected), run
 
     def _fallback_answer(self, run: ReviewRun, question: str, selected: list[str]) -> str:
         """模型不可用时按原始 Finding 生成可审计回答，不猜测代码事实。"""

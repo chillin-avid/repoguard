@@ -147,14 +147,20 @@ class GitWorkspace:
             raise WorkspaceError(f"File is too large: {self.relative(path)}")
         return path.read_text(encoding="utf-8", errors="replace")
 
-    def create_isolated_worktree(self, destination: Path, expected_commit: str) -> Path:
+    def create_isolated_worktree(
+        self,
+        destination: Path,
+        expected_commit: str,
+        *,
+        require_clean: bool = True,
+    ) -> Path:
         """在受控目录创建绑定审查提交的 detached Worktree。"""
 
         if self.commit_sha != expected_commit:
             raise WorkspaceError(
                 "Repository HEAD changed after review; run a new review before applying fixes."
             )
-        if not self.is_clean:
+        if require_clean and not self.is_clean:
             raise WorkspaceError(
                 "Repository has uncommitted changes. Commit or stash them before approved fixes."
             )

@@ -227,6 +227,7 @@ class NativeReviewRuntime(ReviewRuntime):
                 prefix="NATIVE_AGENT",
                 system_prompt=(
                     "你是 RepoGuard 自研修复 Agent。只能使用提供的审批范围工具。先读取获批文件；"
+                    "若 Finding.metadata 中存在 user_repair_instruction，必须按该返工要求实现。"
                     "再从工具参数允许的名称中调用 load_skill，读取与本次 Finding 相关的修复说明。"
                     "先调用 apply_deterministic_fixes；若返回 deferred_to_agent，必须使用 "
                     "submit_patch 对全部获批 Finding 提交一份统一补丁。"

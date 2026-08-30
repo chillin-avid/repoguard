@@ -340,6 +340,7 @@ class LangGraphReviewRuntime(ReviewRuntime):
                 prefix="LANGGRAPH_AGENT",
                 system_prompt=(
                     "你是 LangGraph 修复 Agent。读取获批文件并调用确定性修复工具；如果返回 "
+                    "Finding.metadata 中的 user_repair_instruction 是当前返工要求，必须优先满足。"
                     "deferred_to_agent，必须用 submit_patch 对全部获批 Finding 提交一份统一补丁。"
                     "修改前先调用 load_skill 读取本次 Finding 对应的修复和验证说明，"
                     "read_approved_files 若返回编号测试路径，可根据问题依赖自主决定是否创建，"

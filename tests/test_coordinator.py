@@ -7,15 +7,17 @@ from pathlib import Path
 
 from conftest import initialize_git_repository
 
-from repoguard.coordinator import ReviewCoordinator
+from repoguard.coordinator import CoordinatorAgentTools, ReviewCoordinator
 from repoguard.memory import ProjectMemory
 from repoguard.models import (
     ReviewFollowupRequest,
     ReviewRequest,
     ReviewWorkflowMode,
     RunStatus,
+    RuntimeEvent,
 )
 from repoguard.pipeline import ReviewService
+from repoguard.runtimes.base import RuntimeRepair
 from repoguard.storage import RunStore
 
 
@@ -119,3 +121,82 @@ def test_one_click_hands_exact_stored_finding_ids_to_repair_agent(tmp_path: Path
                 check=False,
                 capture_output=True,
             )
+
+
+def test_followup_repairs_directly_and_can_undo(tmp_path: Path) -> None:
+    repository = _repository(tmp_path / "repository")
+    coordinator = _coordinator(tmp_path)
+    run = coordinator.start(ReviewRequest(repository=str(repository)))
+    finding = next(item for item in run.findings if item.rule_id == "RG001")
+
+    repaired = coordinator.answer(
+        run.run_id,
+        ReviewFollowupRequest(message="修复这一条", finding_ids=[finding.finding_id]),
+    )
+    assert repaired.status == RunStatus.fixed
+    assert "ast.literal_eval" in (repository / "unsafe.py").read_text(encoding="utf-8")
+
+    reverted = coordinator.answer(
+        run.run_id,
+        ReviewFollowupRequest(message="撤销刚才的修复"),
+    )
+    assert reverted.status == RunStatus.reverted
+    assert "return eval(raw)" in (repository / "unsafe.py").read_text(encoding="utf-8")
+
+
+def test_center_tool_revises_an_applied_finding(tmp_path: Path, monkeypatch) -> None:
+    repository = _repository(tmp_path / "repository")
+    coordinator = _coordinator(tmp_path)
+    run = coordinator.start(
+        ReviewRequest(
+            repository=str(repository),
+            include_ruff=True,
+            workflow_mode=ReviewWorkflowMode.review_and_fix_all,
+        )
+    )
+    finding = next(item for item in run.findings if item.rule_id == "RG001")
+
+    class FakeRevisionRuntime:
+        runtime_name = "native"
+
+        def set_memory_context(self, _context) -> None:
+            return None
+
+        def repair(self, worktree, findings, *, run_tests, run_ruff, fixer, verifier):
+            assert findings[0].metadata["user_repair_instruction"] == "解析前先去空格"
+            path = worktree / "unsafe.py"
+            path.write_text(
+                path.read_text(encoding="utf-8").replace(
+                    "ast.literal_eval(raw)",
+                    "ast.literal_eval(raw.strip())",
+                ),
+                encoding="utf-8",
+            )
+            return RuntimeRepair(
+                changed_files=["unsafe.py"],
+                verification=verifier.verify(
+                    worktree,
+                    run_tests=run_tests,
+                    run_ruff=False,
+                ),
+                events=[RuntimeEvent(event_type="fake.repair", message="revised")],
+                attempts=1,
+            )
+
+    monkeypatch.setattr("repoguard.pipeline.build_runtime", lambda _name: FakeRevisionRuntime())
+    tools = CoordinatorAgentTools(coordinator.service, run)
+    result = tools.execute(
+        "delegate_repair",
+        {
+            "finding_ids": [finding.finding_id],
+            "instruction": "解析前先去空格",
+            "custom_repair": True,
+        },
+    )
+    assert result["action"] == "revised", result
+    assert "raw.strip()" in (repository / "unsafe.py").read_text(encoding="utf-8")
+    assert len(tools.run.patch_history) == 1
+
+    undone = tools.execute("undo_repair", {})
+    assert undone["reverted"] is True
+    assert "return eval(raw)" in (repository / "unsafe.py").read_text(encoding="utf-8")

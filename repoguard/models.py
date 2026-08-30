@@ -177,6 +177,7 @@ class ReviewRun(BaseModel):
     activated_skills: list[str] = Field(default_factory=list)
 
     coordinator_messages: list[CoordinatorMessage] = Field(default_factory=list)
+    patch_history: list[PatchResult] = Field(default_factory=list)
     patch: PatchResult | None = None
     report_path: str = ""
     error: str | None = None

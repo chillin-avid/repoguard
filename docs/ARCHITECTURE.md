@@ -45,13 +45,19 @@ git apply --check → git apply 写回原仓库工作区
     ↓
 保存写回前后文件哈希；未发生后续修改时支持反向撤销
     ↓
+追问中可由中心 Agent 调用 delegate_repair / undo_repair
+    ├─ 普通修复：验证通过后直接写回
+    └─ 已修复 Finding 返工：在新 Worktree 复现旧补丁，验证后替换并保存补丁历史
+    ↓
 页面展示 Finding / 验证结果 / Diff
 ```
 
 中心协调层控制“调用审查、等待审批、调用修复、回答追问”的控制流；结构化 Finding、Diff
 和验证结果构成独立数据流。审查 Agent 不向修复 Agent 发送自然语言总结，而是先把完整
 `ReviewFinding` 保存到 `RunStore`，修复 Agent 再根据稳定 `finding_id` 读取同一对象。
-因此中心 Agent 可以解释问题，但不能删除、合并或改写前端逐条展示和审批的数据。
+中心模型通过 Function Calling 自主选择读取证据、委派修复或撤销，但不能删除、合并或改写
+前端逐条展示的 Finding。用户明确要求返工时，中心 Agent 将稳定 ID 和用户反馈交给修复
+Agent；新补丁验证通过后直接替换旧版本，不增加第二次确认，当前累计补丁仍可撤销。
 
 前端只负责输入和结果展示，不包含审查规则、权限判断或修复逻辑。即使替换前端技术，
 后端的 ReviewService 与安全门禁也不需要重写。

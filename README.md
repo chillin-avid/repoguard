@@ -24,7 +24,8 @@ Git Diff 写回原仓库。模型不能直接操作原仓库，写回后还可�
 - Ruff 作为通用确定性检测器，固定启用 E、F、I、B、UP 和 S 规则并归一化 Finding。
 - AST 只保留 Ruff 未覆盖的项目策略 RG010：外部子进程调用缺少有界 `timeout`。
 - Finding 包含严重级别、文件、行号、原始证据、置信度和修复建议。
-- 中心协调 Agent 负责流程路由和追问；Finding 通过共享 ReviewRun 按 ID在审查 Agent 与修复 Agent 间交接，不经过自然语言转述。
+- 中心 Agent 通过 Function Calling 读取 Finding、委派修复或撤销；追问中明确要求返工时，修复 Agent 在新 Worktree 生成替代补丁，验证通过后直接写回。
+- Finding 通过共享 ReviewRun 按 ID 在审查 Agent 与修复 Agent 间交接，不经过自然语言转述；历史补丁保留为版本快照。
 - 明确的人工审批接口；空审批不会被当作同意。
 - 提交号和文件哈希双重过期检测，代码变更后旧结论不能继续修。
 - 在 detached Git Worktree 中修复和验证；通过后二次检查仓库状态，再由 Pipeline 写回原仓库。

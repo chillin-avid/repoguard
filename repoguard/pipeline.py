@@ -97,6 +97,9 @@ class ReviewService:
         self,
         run_id: str,
         approval: ApprovalRequest,
+        *,
+        repair_instruction: str = "",
+        force_agent_patch: bool = False,
     ) -> ReviewRun:
         """校验一次人工审批，在 Worktree 修复验证后把安全 Diff 写回原仓库。"""
 
@@ -111,13 +114,23 @@ class ReviewService:
         unknown = sorted(set(approval.finding_ids) - set(by_id))
         if unknown:
             raise KeyError(f"Unknown finding IDs: {', '.join(unknown)}")
-        selected = [by_id[finding_id] for finding_id in approval.finding_ids]
+        selected = [
+            by_id[finding_id].model_copy(deep=True)
+            for finding_id in approval.finding_ids
+        ]
         not_fixable = [finding.finding_id for finding in selected if not finding.auto_fixable]
         if not_fixable:
             raise ValueError(
                 "These findings have no approved deterministic or Agent repair path: "
                 + ", ".join(not_fixable)
             )
+
+        instruction = repair_instruction.strip()[:4000]
+        if instruction:
+            for finding in selected:
+                finding.metadata["user_repair_instruction"] = instruction
+                if force_agent_patch:
+                    finding.metadata["fix_strategy"] = "agent"
 
         run.status = RunStatus.fixing
         run.events.append(
@@ -131,7 +144,11 @@ class ReviewService:
 
         # 第二层门禁：重新检查 commit 和工作区清洁度后，才允许创建隔离 Worktree。
         workspace = GitWorkspace(run.repository_root)
-        worktree_path = settings.worktrees_dir / run.run_id
+        worktree_path = settings.worktrees_dir / (
+            run.run_id
+            if not run.patch_history
+            else f"{run.run_id}-revision-{len(run.patch_history):03d}"
+        )
 
         try:
             workspace.create_isolated_worktree(worktree_path, run.commit_sha)
@@ -259,6 +276,134 @@ class ReviewService:
             self.store.save(run)
             raise
 
+    def revise_fix(
+        self,
+        run_id: str,
+        approval: ApprovalRequest,
+        *,
+        repair_instruction: str,
+    ) -> ReviewRun:
+        """验证替代补丁后直接更新已应用修复，并保留上一版补丁快照。"""
+
+        run = self.store.load(run_id)
+        if run.status != RunStatus.fixed or run.patch is None:
+            raise RuntimeError(f"Run {run_id} does not have an applied fix to revise")
+        if not run.patch.applied_to_repository or run.patch.reverted:
+            raise RuntimeError("Run does not contain an active applied patch")
+        if not approval.finding_ids:
+            raise ValueError("Select at least one finding_id to revise")
+
+        by_id = {finding.finding_id: finding for finding in run.findings}
+        unknown = sorted(set(approval.finding_ids) - set(by_id))
+        if unknown:
+            raise KeyError(f"Unknown finding IDs: {', '.join(unknown)}")
+        selected = [by_id[item].model_copy(deep=True) for item in approval.finding_ids]
+        not_fixable = [item.finding_id for item in selected if not item.auto_fixable]
+        if not_fixable:
+            raise ValueError(
+                "These findings have no approved deterministic or Agent repair path: "
+                + ", ".join(not_fixable)
+            )
+        instruction = repair_instruction.strip()[:4000]
+        if not instruction:
+            raise ValueError("A revision instruction is required")
+        for finding in selected:
+            finding.metadata["user_repair_instruction"] = instruction
+            finding.metadata["fix_strategy"] = "agent"
+
+        workspace = GitWorkspace(run.repository_root)
+        old_patch = run.patch.model_copy(deep=True)
+        if workspace.commit_sha != run.commit_sha:
+            raise RuntimeError("Repository HEAD changed after the applied fix")
+        if _file_hashes(workspace.root, old_patch.changed_files) != old_patch.applied_file_sha256:
+            raise RuntimeError("A repaired file changed after the applied fix")
+
+        revision = len(run.patch_history) + 1
+        worktree_path = settings.worktrees_dir / f"{run.run_id}-revision-{revision:03d}"
+        while worktree_path.exists():
+            revision += 1
+            worktree_path = settings.worktrees_dir / f"{run.run_id}-revision-{revision:03d}"
+        workspace.create_isolated_worktree(
+            worktree_path,
+            run.commit_sha,
+            require_clean=False,
+        )
+        candidate_files = sorted(
+            set(old_patch.changed_files) | {item.file_path for item in selected}
+        )
+        original_hashes = _file_hashes(
+            worktree_path,
+            candidate_files,
+            allow_missing=True,
+        )
+        _git_apply(worktree_path, old_patch.diff, check=True)
+        _git_apply(worktree_path, old_patch.diff)
+
+        baseline = None
+        if approval.run_tests:
+            baseline = self.verifier.verify(worktree_path, run_tests=True, run_ruff=False)
+            if not baseline.passed:
+                raise RuntimeError("The currently applied repair does not pass its baseline checks")
+
+        runtime = build_runtime(run.runtime_used)
+        runtime.set_memory_context(
+            self.memory.context_for_review(run.repository_id, run.commit_sha)
+        )
+        repair = runtime.repair(
+            worktree_path,
+            selected,
+            run_tests=approval.run_tests,
+            run_ruff=approval.run_ruff,
+            fixer=self.fixer,
+            verifier=self.verifier,
+        )
+        if repair.verification is None or not repair.verification.passed:
+            raise RuntimeError("The revised repair did not pass verification; the current fix was kept")
+
+        changed_files = sorted(set(old_patch.changed_files) | set(repair.changed_files))
+        for relative in changed_files:
+            original_hashes.setdefault(relative, "__REPOGUARD_MISSING_FILE__")
+        new_diff = _git_diff(worktree_path)
+        applied_hashes = _replace_applied_patch(
+            workspace.root,
+            old_patch,
+            worktree_path,
+            changed_files,
+            new_diff,
+            expected_commit=run.commit_sha,
+            original_hashes=original_hashes,
+        )
+        run.patch_history.append(old_patch)
+        run.patch = PatchResult(
+            approved_finding_ids=list(
+                dict.fromkeys([*old_patch.approved_finding_ids, *approval.finding_ids])
+            ),
+            changed_files=changed_files,
+            worktree_path=str(worktree_path),
+            diff=new_diff,
+            baseline_verification=baseline,
+            verification=repair.verification,
+            runtime_used=runtime.runtime_name,
+            agent_attempts=repair.attempts,
+            applied_to_repository=True,
+            original_file_sha256=original_hashes,
+            applied_file_sha256=applied_hashes,
+        )
+        run.events.extend(repair.events)
+        run.events.append(
+            RuntimeEvent(
+                event_type="patch.revised",
+                message="Verified revision replaced the previously applied patch",
+                data={"revision": revision, "finding_ids": approval.finding_ids},
+            )
+        )
+        run.status = RunStatus.fixed
+        run.error = None
+        run.report_path = str(write_report(run, self.store.root))
+        self.store.save(run)
+        self.memory.remember(run)
+        return run
+
     def undo_fix(self, run_id: str) -> ReviewRun:
         """安全撤销已经写回原仓库、但尚未提交的本次修复。"""
 
@@ -334,6 +479,57 @@ class ReviewService:
         """按更新时间列出历史任务。"""
 
         return self.store.list()
+
+
+def _replace_applied_patch(
+    repository: Path,
+    old_patch: PatchResult,
+    worktree: Path,
+    changed_files: list[str],
+    new_diff: str,
+    *,
+    expected_commit: str,
+    original_hashes: dict[str, str],
+) -> dict[str, str]:
+    """Replace an applied patch with a verified cumulative revision."""
+
+    if not new_diff.strip() or not changed_files:
+        raise RuntimeError("Verified revision produced no patch")
+    workspace = GitWorkspace(repository)
+    if workspace.commit_sha != expected_commit:
+        raise RuntimeError("Repository HEAD changed while the revision was running")
+    if _file_hashes(workspace.root, old_patch.changed_files) != old_patch.applied_file_sha256:
+        raise RuntimeError("The applied repair changed while the revision was running")
+
+    expected_hashes = _file_hashes(worktree, changed_files)
+    _git_apply(workspace.root, old_patch.diff, reverse=True, check=True)
+    _git_apply(workspace.root, old_patch.diff, reverse=True)
+    try:
+        restored = _file_hashes(workspace.root, changed_files, allow_missing=True)
+        if restored != original_hashes:
+            raise RuntimeError("Removing the previous patch did not restore the review baseline")
+        _git_apply(workspace.root, new_diff, check=True)
+        _git_apply(workspace.root, new_diff)
+        applied = _file_hashes(workspace.root, changed_files)
+        if applied != expected_hashes:
+            raise RuntimeError("Revised repository files differ from the verified Worktree")
+        return applied
+    except Exception as replace_exc:
+        try:
+            current = _file_hashes(workspace.root, changed_files, allow_missing=True)
+            if current == expected_hashes:
+                _git_apply(workspace.root, new_diff, reverse=True, check=True)
+                _git_apply(workspace.root, new_diff, reverse=True)
+            _git_apply(workspace.root, old_patch.diff, check=True)
+            _git_apply(workspace.root, old_patch.diff)
+            if _file_hashes(workspace.root, old_patch.changed_files) != old_patch.applied_file_sha256:
+                raise RuntimeError("The previous applied repair could not be restored")
+        except Exception as rollback_exc:
+            raise RuntimeError(
+                "Revision replacement failed and the previous repair could not be restored: "
+                + str(rollback_exc)
+            ) from replace_exc
+        raise
 
 
 def _apply_verified_patch(

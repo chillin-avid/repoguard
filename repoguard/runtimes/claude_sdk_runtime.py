@@ -235,6 +235,7 @@ class ClaudeSdkReviewRuntime(ReviewRuntime):
                     [item.model_dump(mode="json") for item in findings],
                     ensure_ascii=False,
                 )[:12000]
+                + "。Finding.metadata 中如有 user_repair_instruction，必须按该返工要求实现"
                 + "。先调用 read_approved_files，再调用 load_skill 读取工具参数允许的相关说明。"
                 "read_approved_files 若返回编号测试路径，可根据问题依赖自主决定是否创建；"
                 "只能使用该精确路径，不要逐条 Finding 拆分测试。"
