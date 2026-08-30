@@ -2,8 +2,7 @@
 
 > **历史基线说明：** 本页数据生成于 Agent 核心改造之前。当时模型不能提交 Finding，
 > 修复也直接复用同一个 SafeFixer，因此这里只保留为“确定性 Workflow 基线”，不能作为
-> 当前 Agent Runtime 的正式能力结论。当前 Agent smoke 见 `AGENT_RUNTIME_SMOKE.md`；
-> 121 条正式 Agent 测评需要在新架构下重新运行。
+> 当前 Agent Runtime 的正式能力结论；121 条正式 Agent 测评需要在新架构下重新运行。
 
 测评日期：2026-08-06  
 公开数据集：`s2e-lab/SecurityEval` v2.1  

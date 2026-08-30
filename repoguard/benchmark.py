@@ -263,7 +263,7 @@ def write_benchmark_report(
     report: BenchmarkReport,
     output_dir: Path | None = None,
 ) -> tuple[Path, Path]:
-    """同时写入 JSON 明细和 Markdown 摘要，方便程序读取与面试展示。"""
+    """同时写入 JSON 明细和 Markdown 摘要，方便程序读取与人工查看。"""
 
     directory = (output_dir or settings.benchmarks_dir).resolve()
     directory.mkdir(parents=True, exist_ok=True)

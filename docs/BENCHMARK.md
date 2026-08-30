@@ -21,7 +21,7 @@ RepoGuard 使用公开的 [SecurityEval v2.1](https://github.com/s2e-lab/Securit
 | 修复验证通过率 | 有可审批修复的样本中，被测 Runtime 生成修改并通过真实验证的比例 |
 
 SecurityEval 没有安全对照样本，所以本测评不能计算误报率，也不能用单次小样本结果宣称完整
-准确率。面试时应称其为“公开不安全样本上的能力测评”，而不是完整 SOTA Benchmark。
+准确率。该结果仅表示“公开不安全样本上的能力测评”，不代表完整 SOTA Benchmark。
 
 ## 运行方法
 

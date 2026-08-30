@@ -239,7 +239,7 @@ def _percent(value: float) -> str:
 
 
 def _markdown(report: dict[str, Any]) -> str:
-    """生成面试可直接复述的中文测评报告。"""
+    """生成便于复核和归档的中文测评报告。"""
 
     summary = report["summary"]
     lines = [

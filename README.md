@@ -62,7 +62,7 @@ Git Diff 写回原仓库。模型不能直接操作原仓库，写回后还可�
 也可以在终端运行：
 
 ```powershell
-cd C:\Users\ChenYonglin\Desktop\hello-agents-code-review-agent
+cd repoguard
 python -m repoguard.cli doctor
 python -m repoguard.cli demo
 ```
@@ -225,8 +225,7 @@ Claude Agent SDK + DeepSeek 官方 Anthropic-compatible API
 调用同一组确定性分析器兜底，并明确记录 `claude_sdk.degraded`。
 
 三套实现的同仓库 Smoke Test、耗时和一致性门禁见
-[docs/RUNTIME_COMPARISON.md](docs/RUNTIME_COMPARISON.md)。真实语义 Finding 与 Agent Patch
-结果见 [docs/AGENT_RUNTIME_SMOKE.md](docs/AGENT_RUNTIME_SMOKE.md)。
+[docs/RUNTIME_COMPARISON.md](docs/RUNTIME_COMPARISON.md)。
 
 ## Runtime 能力测评
 
@@ -320,6 +319,5 @@ SWE-bench，执行正确性与隐藏检查借鉴 RepoExec、HumanEval；具体�
 - 编程模式暂不开放任意 Shell、依赖安装、文件删除和二进制修改。
 - 还没有并发任务队列、持久化数据库、登录和多租户权限。
 
-下一阶段优先级见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。面试介绍和常见追问见
-[docs/INTERVIEW_GUIDE.md](docs/INTERVIEW_GUIDE.md)。开始阅读源码时建议先打开
-[docs/CODE_READING_GUIDE.md](docs/CODE_READING_GUIDE.md)。
+架构设计、数据流和后续演进方向见
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
