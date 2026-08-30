@@ -55,7 +55,7 @@ class CoordinatorAgentTools:
                 "按稳定 finding_id 读取一条完整原始 Finding。",
                 {"finding_id": {"type": "string"}},
             ),
-            spec("get_patch_status", "读取真实 Diff、审批编号和验证状态。", {}),
+            spec("get_patch_status", "读取真实 Diff、审批编号、验证状态和可撤销历史。", {}),
             spec(
                 "delegate_repair",
                 "按 finding_id 调用修复 Agent；验证通过后直接写回，不需要二次确认。",
@@ -69,7 +69,11 @@ class CoordinatorAgentTools:
                     "custom_repair": {"type": "boolean"},
                 },
             ),
-            spec("undo_repair", "撤销当前已写回的修复。", {}),
+            spec(
+                "undo_repair",
+                "回退一个修复版本；可重复调用直到审查前代码。",
+                {},
+            ),
             spec(
                 "finish_answer",
                 "使用已经读取的结构化证据结束本轮中文回答。",
@@ -110,6 +114,7 @@ class CoordinatorAgentTools:
             return {
                 "status": self.run.status.value,
                 "patch": patch.model_dump(mode="json") if patch else None,
+                "history_count": len(self.run.patch_history),
             }
         if name == "delegate_repair":
             finding_ids = [
@@ -175,7 +180,17 @@ class CoordinatorAgentTools:
                 }
             return {
                 "status": self.run.status.value,
-                "reverted": bool(self.run.patch and self.run.patch.reverted),
+                "reverted": True,
+                "restored_to": (
+                    "previous_revision"
+                    if self.run.status.value == "fixed"
+                    else "review_baseline"
+                ),
+                "remaining_undo_steps": (
+                    len(self.run.patch_history) + 1
+                    if self.run.status.value == "fixed"
+                    else 0
+                ),
                 "changed_files": self.run.patch.changed_files if self.run.patch else [],
             }
         if name == "finish_answer":
@@ -357,6 +372,9 @@ class ReviewCoordinator:
                 "先调用工具读取真实数据；涉及具体问题时必须按 finding_id 调用 get_finding。"
                 "用户明确要求修复或返工时直接调用 delegate_repair，不得再次要求确认；"
                 "用户明确要求撤销时调用 undo_repair。指定新改法时 custom_repair=true。"
+                "如果要求修复的问题不属于当前任何 Finding，不得猜测或强行关联，"
+                "应提示用户切换到编程模式处理新的代码修改需求。"
+                "undo_repair 每次只回退一个修复版本，用户要求继续撤销时可再次调用。"
                 "仅提问时读取证据后回答，不得声称执行了工具结果之外的操作。"
                 "回答完成后必须调用 finish_answer。"
             ),
@@ -391,7 +409,9 @@ class ReviewCoordinator:
         question = request.message
         if any(word in question for word in ("撤销", "回退", "恢复修改前")):
             reverted = self.service.undo_fix(run.run_id)
-            return "已撤销本轮写回，仓库已恢复到修复前版本。", reverted
+            if reverted.status.value == "fixed":
+                return "已撤销最近一次返工，恢复到上一个已验证修复版本。", reverted
+            return "已撤销首版修复，仓库已恢复到审查前代码。", reverted
         repair_words = ("修复", "重新改", "重做", "改一下", "换一种")
         question_words = ("为什么", "怎么", "如何", "是否", "能否", "解释", "原理")
         ids = selected or self._ids_mentioned_in_question(run, question)
@@ -409,6 +429,17 @@ class ReviewCoordinator:
                 raise RuntimeError("中心模型不可用，无法理解并执行自定义返工要求")
             repaired = self.service.approve_and_fix(run.run_id, approval)
             return self._completion_message(repaired), repaired
+        if (
+            not ids
+            and any(word in question for word in repair_words)
+            and not any(word in question for word in question_words)
+        ):
+            return (
+                "这条修改请求没有对应到明确的 Finding。"
+                "如果指的是已有问题，请勾选或写明编号；"
+                "如果是审查未发现的新问题，请切换到编程模式修改已有仓库。",
+                run,
+            )
         return self._fallback_answer(run, question, selected), run
 
     def _fallback_answer(self, run: ReviewRun, question: str, selected: list[str]) -> str:

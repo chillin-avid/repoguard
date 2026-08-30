@@ -81,6 +81,21 @@ def test_review_only_preserves_findings_and_supports_read_only_question(
     assert "ast.literal_eval" in answered.coordinator_messages[-1].content
 
 
+def test_missing_finding_repair_request_routes_user_to_coding_mode(tmp_path: Path) -> None:
+    repository = _repository(tmp_path / "repository")
+    coordinator = _coordinator(tmp_path)
+    run = coordinator.start(ReviewRequest(repository=str(repository)))
+
+    answered = coordinator.answer(
+        run.run_id,
+        ReviewFollowupRequest(message="审查没发现金额不能为负数，帮我修复这个新问题"),
+    )
+
+    assert answered.status == RunStatus.awaiting_approval
+    assert "编程模式" in answered.coordinator_messages[-1].content
+    assert "return eval(raw)" in (repository / "unsafe.py").read_text(encoding="utf-8")
+
+
 def test_one_click_hands_exact_stored_finding_ids_to_repair_agent(tmp_path: Path) -> None:
     """一键模式必须通过共享状态按 ID交接，并完成验证和写回。"""
 
@@ -199,4 +214,15 @@ def test_center_tool_revises_an_applied_finding(tmp_path: Path, monkeypatch) -> 
 
     undone = tools.execute("undo_repair", {})
     assert undone["reverted"] is True
+    assert undone["restored_to"] == "previous_revision"
+    assert tools.run.status == RunStatus.fixed
+    assert len(tools.run.patch_history) == 0
+    assert "ast.literal_eval(raw)" in (repository / "unsafe.py").read_text(
+        encoding="utf-8"
+    )
+
+    undone_again = tools.execute("undo_repair", {})
+    assert undone_again["reverted"] is True
+    assert undone_again["restored_to"] == "review_baseline"
+    assert tools.run.status == RunStatus.reverted
     assert "return eval(raw)" in (repository / "unsafe.py").read_text(encoding="utf-8")

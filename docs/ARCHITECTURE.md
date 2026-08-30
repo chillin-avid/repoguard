@@ -43,11 +43,12 @@ VerificationResult + Git Diff
     ↓
 git apply --check → git apply 写回原仓库工作区
     ↓
-保存写回前后文件哈希；未发生后续修改时支持反向撤销
+保存写回前后文件哈希；未发生后续修改时每次回退一个修复版本
     ↓
 追问中可由中心 Agent 调用 delegate_repair / undo_repair
     ├─ 普通修复：验证通过后直接写回
-    └─ 已修复 Finding 返工：在新 Worktree 复现旧补丁，验证后替换并保存补丁历史
+    ├─ 已修复 Finding 返工：在新 Worktree 复现旧补丁，验证后替换并保存补丁历史
+    └─ 无对应 Finding 的新问题：不强行关联，提示切换编程模式
     ↓
 页面展示 Finding / 验证结果 / Diff
 ```
@@ -57,7 +58,8 @@ git apply --check → git apply 写回原仓库工作区
 `ReviewFinding` 保存到 `RunStore`，修复 Agent 再根据稳定 `finding_id` 读取同一对象。
 中心模型通过 Function Calling 自主选择读取证据、委派修复或撤销，但不能删除、合并或改写
 前端逐条展示的 Finding。用户明确要求返工时，中心 Agent 将稳定 ID 和用户反馈交给修复
-Agent；新补丁验证通过后直接替换旧版本，不增加第二次确认，当前累计补丁仍可撤销。
+Agent；新补丁验证通过后直接替换旧版本，不增加第二次确认。旧补丁作为历史栈，每次撤销只恢复上一个
+已验证版本，历史耗尽后再恢复审查前代码。无对应 Finding 的新修改需求会被引导到编程模式。
 
 前端只负责输入和结果展示，不包含审查规则、权限判断或修复逻辑。即使替换前端技术，
 后端的 ReviewService 与安全门禁也不需要重写。

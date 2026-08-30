@@ -5,7 +5,7 @@ RepoGuard 是一个自研仓库级代码审查与受控修复项目，并增加�
 行号、严重级别和修复建议的结构化 Finding；中心协调 Agent 支持只审查、逐条选择修复和
 一键审查修复三种流程。只有用户明确批准某个 Finding，或主动选择一键模式提前授权后，系统才会
 在隔离 Git Worktree 中生成补丁并通过 pytest、ruff 验证，随后由 Pipeline 把验证通过的
-Git Diff 写回原仓库。模型不能直接操作原仓库，写回后还可以在文件未被继续修改时安全撤销。
+Git Diff 写回原仓库。模型不能直接操作原仓库；文件未被继续修改时，可逐级撤销返工版本直到审查前代码。
 编程模式则让一个会话持续使用同一隔离 Worktree，用户可以反复追问和返工，满意后再验证写回。
 
 当前可运行版本为 `v0.1.0`，围绕证据化审查、显式审批、隔离修复、自动验证与安全写回构建完整闭环。
@@ -24,12 +24,12 @@ Git Diff 写回原仓库。模型不能直接操作原仓库，写回后还可�
 - Ruff 作为通用确定性检测器，固定启用 E、F、I、B、UP 和 S 规则并归一化 Finding。
 - AST 只保留 Ruff 未覆盖的项目策略 RG010：外部子进程调用缺少有界 `timeout`。
 - Finding 包含严重级别、文件、行号、原始证据、置信度和修复建议。
-- 中心 Agent 通过 Function Calling 读取 Finding、委派修复或撤销；追问中明确要求返工时，修复 Agent 在新 Worktree 生成替代补丁，验证通过后直接写回。
-- Finding 通过共享 ReviewRun 按 ID 在审查 Agent 与修复 Agent 间交接，不经过自然语言转述；历史补丁保留为版本快照。
+- 中心 Agent 通过 Function Calling 读取 Finding、委派修复或撤销；用户明确要求返工时生成并验证替代补丁，未对应任何 Finding 的新问题则提示切换编程模式。
+- Finding 通过共享 ReviewRun 按 ID 在审查 Agent 与修复 Agent 间交接，不经过自然语言转述；历史补丁同时作为逐级撤销栈。
 - 明确的人工审批接口；空审批不会被当作同意。
 - 提交号和文件哈希双重过期检测，代码变更后旧结论不能继续修。
 - 在 detached Git Worktree 中修复和验证；通过后二次检查仓库状态，再由 Pipeline 写回原仓库。
-- 写回只修改 Git 工作区，不自动提交；保存前后文件哈希，支持不会覆盖用户后续修改的安全撤销。
+- 写回只修改 Git 工作区，不自动提交；保存前后文件哈希，每次安全回退一个修复版本。
 - Ruff 官方 `safe` edits 可在审批后精确应用；S307/S506 使用 RepoGuard 的 AST 定位修复，
   Ruff 标记为 unsafe 或没有安全方案的问题只报告。
 - 每次先运行 compileall；发现 pytest 文件时再运行完整测试，并按配置运行 Ruff，保留命令、退出码、耗时和输出。
@@ -138,7 +138,7 @@ Swagger 页面可直接调用：
 - `GET /api/reviews/{run_id}`：查看结果。
 - `POST /api/reviews/{run_id}/messages`：让中心 Agent 基于结构化 Finding、Diff 和验证结果回答追问。
 - `POST /api/reviews/{run_id}/approve`：批准指定 Finding，验证补丁并写回原仓库。
-- `POST /api/reviews/{run_id}/undo`：在 HEAD 和修复后文件哈希未变化时撤销本次写回。
+- `POST /api/reviews/{run_id}/undo`：在 HEAD 和修复后文件哈希未变化时回退一个修复版本。
 - `POST /api/coding/sessions`：创建持续编程会话并运行第一轮。
 - `POST /api/coding/sessions/{session_id}/messages`：在同一 Worktree 上继续返工。
 - `POST /api/coding/sessions/{session_id}/apply`：最终验证并写回原仓库。

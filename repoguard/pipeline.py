@@ -405,7 +405,7 @@ class ReviewService:
         return run
 
     def undo_fix(self, run_id: str) -> ReviewRun:
-        """安全撤销已经写回原仓库、但尚未提交的本次修复。"""
+        """按历史补丁逐级撤销已写回、但尚未提交的修复。"""
 
         run = self.store.load(run_id)
         if run.status != RunStatus.fixed:
@@ -416,53 +416,110 @@ class ReviewService:
             raise RuntimeError("This repair has already been reverted")
 
         workspace = GitWorkspace(run.repository_root)
+        current_patch = run.patch.model_copy(deep=True)
+        previous_patch = (
+            run.patch_history[-1].model_copy(deep=True)
+            if run.patch_history
+            else None
+        )
         if workspace.commit_sha != run.commit_sha:
             raise RuntimeError(
                 "Repository HEAD changed after the fix; use Git to revert the committed change."
             )
-        current_hashes = _file_hashes(workspace.root, run.patch.changed_files)
-        if current_hashes != run.patch.applied_file_sha256:
+        current_hashes = _file_hashes(workspace.root, current_patch.changed_files)
+        if current_hashes != current_patch.applied_file_sha256:
             raise RuntimeError(
                 "A repaired file changed after RepoGuard applied the patch; automatic undo was refused."
             )
 
         try:
-            _git_apply(workspace.root, run.patch.diff, reverse=True, check=True)
-            _git_apply(workspace.root, run.patch.diff, reverse=True)
-            restored_hashes = _file_hashes(workspace.root, run.patch.changed_files)
-            if restored_hashes != run.patch.original_file_sha256:
-                # 撤销结果异常时重新应用原补丁，先恢复到撤销前的已修复状态。
-                _git_apply(workspace.root, run.patch.diff, check=True)
-                _git_apply(workspace.root, run.patch.diff)
-                recovered_hashes = _file_hashes(workspace.root, run.patch.changed_files)
-                if recovered_hashes != run.patch.applied_file_sha256:
-                    raise RuntimeError(
-                        "Undo verification failed and the applied state could not be restored"
-                    )
-                raise RuntimeError(
-                    "Reverted files did not match their pre-fix hashes; the applied state was restored"
+            _git_apply(workspace.root, current_patch.diff, reverse=True, check=True)
+            _git_apply(workspace.root, current_patch.diff, reverse=True)
+            baseline_hashes = _file_hashes(
+                workspace.root,
+                current_patch.changed_files,
+                allow_missing=True,
+            )
+            if baseline_hashes != current_patch.original_file_sha256:
+                raise RuntimeError("Removing the current patch did not restore its baseline")
+            if previous_patch is not None:
+                _git_apply(workspace.root, previous_patch.diff, check=True)
+                _git_apply(workspace.root, previous_patch.diff)
+                previous_hashes = _file_hashes(
+                    workspace.root,
+                    previous_patch.changed_files,
                 )
-        except Exception as exc:
+                if previous_hashes != previous_patch.applied_file_sha256:
+                    raise RuntimeError("Restored revision does not match its saved file hashes")
+        except Exception as undo_exc:
+            failure: Exception = undo_exc
+            try:
+                if previous_patch is not None:
+                    try:
+                        _git_apply(
+                            workspace.root,
+                            previous_patch.diff,
+                            reverse=True,
+                            check=True,
+                        )
+                    except Exception:
+                        previous_was_applied = False
+                    else:
+                        previous_was_applied = True
+                    if previous_was_applied:
+                        _git_apply(workspace.root, previous_patch.diff, reverse=True)
+                _git_apply(workspace.root, current_patch.diff, check=True)
+                _git_apply(workspace.root, current_patch.diff)
+                recovered_hashes = _file_hashes(
+                    workspace.root,
+                    current_patch.changed_files,
+                )
+                if recovered_hashes != current_patch.applied_file_sha256:
+                    raise RuntimeError("The pre-undo repair could not be restored")
+            except Exception as rollback_exc:
+                failure = RuntimeError(
+                    "Undo failed and the pre-undo repair could not be restored: "
+                    + str(rollback_exc)
+                )
             run.events.append(
                 RuntimeEvent(
                     event_type="patch.revert.failed",
                     message="Applied patch could not be safely reverted",
-                    data={"error": str(exc)[:2000]},
+                    data={"error": str(failure)[:2000]},
                 )
             )
             run.report_path = str(write_report(run, self.store.root))
             self.store.save(run)
-            raise
+            if failure is undo_exc:
+                raise
+            raise failure from undo_exc
 
-        run.patch.applied_to_repository = False
-        run.patch.reverted = True
-        run.status = RunStatus.reverted
+        if previous_patch is not None:
+            run.patch_history.pop()
+            previous_patch.applied_to_repository = True
+            previous_patch.reverted = False
+            run.patch = previous_patch
+            run.status = RunStatus.fixed
+            event_type = "patch.revision.reverted"
+            message = "The latest repair revision was reverted to its previous version"
+            event_data = {
+                "changed_files": previous_patch.changed_files,
+                "remaining_revision_steps": len(run.patch_history),
+            }
+        else:
+            current_patch.applied_to_repository = False
+            current_patch.reverted = True
+            run.patch = current_patch
+            run.status = RunStatus.reverted
+            event_type = "patch.reverted"
+            message = "The initial applied patch was removed from the original repository"
+            event_data = {"changed_files": current_patch.changed_files}
         run.error = None
         run.events.append(
             RuntimeEvent(
-                event_type="patch.reverted",
-                message="Applied patch was safely removed from the original repository",
-                data={"changed_files": run.patch.changed_files},
+                event_type=event_type,
+                message=message,
+                data=event_data,
             )
         )
         run.report_path = str(write_report(run, self.store.root))
