@@ -3,7 +3,7 @@
   RepoGuard 单页控制台结构。
   HTML 只定义输入和展示容器；app.js 填充动态 Run/Finding，关键审批与路径安全全部在后端。
   页面顺序对应两条业务链：持续编程会话，以及审查证据 → 人工审批 → 修复验证。
-  网页搜索只作为编程 Agent 的可选工具。
+  原来页面包含独立 DeepResearch 弹窗；现在网页搜索成为编程 Agent 的可选工具。
 -->
 <html lang="zh-CN">
   <head>
@@ -34,7 +34,7 @@
     </header>
 
     <main>
-    <!-- 同时展示审查模式和持续编程模式。 -->
+    <!-- 原来只介绍审查；现在同时说明审查模式和持续编程模式。 -->
       <section class="hero">
         <div>
           <p class="eyebrow">EVIDENCE FIRST · APPROVAL GATED</p>
@@ -51,7 +51,7 @@
         </div>
       </section>
 
-      <!-- 一个编程会话绑定一个 Worktree，可多轮返工后统一写回。 -->
+      <!-- 持续编程模式：一个会话绑定一个 Worktree，可多轮返工后统一写回。 -->
       <section class="panel coding-panel">
         <div class="panel-heading">
           <div>
@@ -162,6 +162,16 @@
               </label>
             </div>
 
+            <!-- 由用户明确选择只审查或一键审查修复，避免中心 Agent 猜测授权。 -->
+            <label class="field workflow-field">
+              <span>任务方式</span>
+              <select id="reviewModeSelect" name="workflow_mode">
+                <option value="review_only">只审查，完成后逐条选择</option>
+                <option value="review_and_fix_all">一键审查并修复全部可修复问题</option>
+              </select>
+              <small>一键模式代表提前批准本轮全部具备受控修复路径的 Finding。</small>
+            </label>
+
             <label class="toggle-row">
               <span>
                 <strong>启用 Ruff 交叉检查</strong>
@@ -240,11 +250,33 @@
             <div class="finding-list" id="findingList"></div>
           </div>
 
+          <!-- 中心 Agent 只解释结构化结果；消息不会替代 Finding 或审批数据。 -->
+          <div class="coordinator-section">
+            <div class="section-title-row">
+              <div>
+                <p class="section-kicker">04 · COORDINATOR</p>
+                <h3>中心 Agent 追问</h3>
+              </div>
+              <span class="coordinator-hint">可先勾选 Finding，再询问原因或验证结果</span>
+            </div>
+            <div class="coordinator-messages" id="coordinatorMessages"></div>
+            <form class="coordinator-form" id="coordinatorForm">
+              <textarea
+                id="coordinatorInput"
+                placeholder="例如：第三条为什么是问题？这次验证通过了吗？"
+                required
+              ></textarea>
+              <button class="button button-primary" id="coordinatorSendButton" type="submit">
+                发送追问
+              </button>
+            </form>
+          </div>
+
           <!-- 只有后端返回 PatchResult 后才显示 Diff 与验证结果。 -->
           <div class="patch-section hidden" id="patchSection">
             <div class="section-title-row">
               <div>
-                <p class="section-kicker">04 · VERIFIED PATCH</p>
+                <p class="section-kicker">05 · VERIFIED PATCH</p>
                 <h3>补丁与验证结果</h3>
               </div>
               <span class="verification-badge" id="verificationBadge"></span>

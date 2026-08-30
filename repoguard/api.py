@@ -8,12 +8,14 @@ from fastapi.staticfiles import StaticFiles
 
 from .coding import CodingService
 from .config import settings
+from .coordinator import ReviewCoordinator
 from .demo import create_demo_repository, current_demo_repository
 from .models import (
     ApprovalRequest,
     CodingFollowupRequest,
     CodingSession,
     CodingTaskRequest,
+    ReviewFollowupRequest,
     ReviewRequest,
     ReviewRun,
 )
@@ -27,7 +29,9 @@ app = FastAPI(
     description=("Read-only review plus persistent, isolated, and verified coding sessions."),
 )
 
+
 service = ReviewService()
+coordinator = ReviewCoordinator(service)
 coding_service = CodingService()
 
 
@@ -78,10 +82,10 @@ def prepare_demo() -> dict:
 
 @app.post("/api/reviews", response_model=ReviewRun)
 def create_review(request: ReviewRequest) -> ReviewRun:
-    """创建一次同步只读审查。"""
+    """创建只审查或一键审查修复任务，并返回完整结构化 ReviewRun。"""
 
     try:
-        return service.review(request)
+        return coordinator.start(request)
     except (KeyError, ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -101,6 +105,21 @@ def get_review(run_id: str) -> ReviewRun:
         return service.get(run_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Review run not found") from exc
+
+
+@app.post("/api/reviews/{run_id}/messages", response_model=ReviewRun)
+def continue_review_conversation(
+    run_id: str,
+    request: ReviewFollowupRequest,
+) -> ReviewRun:
+    """让中心 Agent 基于原始 Finding、Diff 和验证结果回答后续问题。"""
+
+    try:
+        return coordinator.answer(run_id, request)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/reviews/{run_id}/report")
@@ -196,7 +215,7 @@ def approve_review(run_id: str, request: ApprovalRequest) -> ReviewRun:
     """接收一次显式审批，完成隔离修复、验证和原仓库写回；冲突使用 409 表达。"""
 
     try:
-        return service.approve_and_fix(run_id, request)
+        return coordinator.repair_selected(run_id, request)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
@@ -215,6 +234,11 @@ def undo_review_fix(run_id: str) -> ReviewRun:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+"""根据项目根目录计算 frontend 文件夹路径
+    → 把该目录挂载到 FastAPI 的 /app 地址  → 开启 HTML 模式
+    用户访问 /app：  自动读取 frontend/index.html
+    页面继续加载：  frontend/app.js  frontend/styles.css
+    前端只负责展示和发送 HTTP 请求 不负责判断 Finding 是否可信 不负责批准修复 不负责执行代码修改"""
 FRONTEND_DIR = settings.project_root / "frontend"
-# HTML/CSS/JS 仅作为静态资源托管，不承载任何安全判断。
+
 app.mount("/app", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")

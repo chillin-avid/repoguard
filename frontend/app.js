@@ -5,11 +5,11 @@
  * - 浏览器只提交 Request、展示 Run，并收集用户明确选择的 finding_id。
  * - 审查规则、可修复判断、路径校验和 Worktree 权限全部由后端决定。
  * - 编程会话保存消息、Diff、验证和来源，用户可继续返工、写回或撤销。
- * - 网页搜索只是编程 Agent 的可选工具。
+ * - 原来独立 DeepResearch 挂在 Finding 下；现在网页搜索只是编程 Agent 的工具。
  * - 所有后端文本在写入 HTML 前转义；Markdown 只支持一个很小的安全子集。
  */
 
-// 页面只保存审查 Run 和当前编程会话的临时状态。
+// 原来保存独立研究 Job；现在只保存审查 Run 和当前编程会话。
 const state = {
   currentRun: null,
   runs: [],
@@ -24,6 +24,8 @@ const elements = {
   repositoryInput: document.querySelector("#repositoryInput"),
   scopeSelect: document.querySelector("#scopeSelect"),
   runtimeSelect: document.querySelector("#runtimeSelect"),
+  // 用户明确选择只审查或一键审查修复，中心 Agent 不猜测授权。
+  reviewModeSelect: document.querySelector("#reviewModeSelect"),
   ruffToggle: document.querySelector("#ruffToggle"),
   reviewForm: document.querySelector("#reviewForm"),
   reviewButton: document.querySelector("#reviewButton"),
@@ -39,6 +41,10 @@ const elements = {
   findingList: document.querySelector("#findingList"),
   approveButton: document.querySelector("#approveButton"),
   selectionHint: document.querySelector("#selectionHint"),
+  coordinatorMessages: document.querySelector("#coordinatorMessages"),
+  coordinatorForm: document.querySelector("#coordinatorForm"),
+  coordinatorInput: document.querySelector("#coordinatorInput"),
+  coordinatorSendButton: document.querySelector("#coordinatorSendButton"),
   patchSection: document.querySelector("#patchSection"),
   verificationBadge: document.querySelector("#verificationBadge"),
   checkList: document.querySelector("#checkList"),
@@ -162,7 +168,7 @@ async function api(path, options = {}) {
   return response.json();
 }
 
-/** 展示编程模型和网页搜索是否已配置，不读取或显示密钥。 */
+/** 展示编程模型和网页搜索是否已经配置，不会读取或显示任何密钥。 */
 function renderCodingCapability() {
   const capability = state.codingCapability || {};
   const modelReady = Boolean(capability.model_configured);
@@ -192,7 +198,7 @@ async function refreshCodingSessions() {
   }
 }
 
-/** 创建绑定隔离 Worktree 的编程会话，并等待本轮修改和验证。 */
+/** 创建绑定隔离 Worktree 的编程会话，并等待 Agent 完成本轮修改和验证。 */
 async function startCodingSession(event) {
   event.preventDefault();
   const repository = elements.codingRepositoryInput.value.trim();
@@ -223,7 +229,7 @@ async function startCodingSession(event) {
   }
 }
 
-/** 在同一 Worktree 中处理用户的补充要求。 */
+/** 把用户补充要求交给同一会话，在原 Worktree 修改结果上继续返工。 */
 async function continueCodingSession(event) {
   event.preventDefault();
   if (!state.codingSession) return;
@@ -249,7 +255,7 @@ async function continueCodingSession(event) {
   }
 }
 
-/** 读取历史会话的消息、Diff 和验证结果。 */
+/** 读取历史编程会话，查看消息、Diff 和验证结果，不会调用模型。 */
 async function loadCodingSession(sessionId) {
   if (!sessionId) return;
   try {
@@ -262,7 +268,7 @@ async function loadCodingSession(sessionId) {
   }
 }
 
-/** 最终验证后把累计修改写回原仓库。 */
+/** 最终验证后把当前累计修改写回原仓库。 */
 async function applyCodingSession() {
   const session = state.codingSession;
   if (!session || !window.confirm("将重新验证并把当前修改写回原仓库。是否继续？")) return;
@@ -281,7 +287,7 @@ async function applyCodingSession() {
   }
 }
 
-/** 撤销本会话写回的修改；文件已变化时后端拒绝撤销。 */
+/** 撤销本会话写回的修改；文件被用户继续编辑时后端会拒绝撤销。 */
 async function undoCodingSession() {
   const session = state.codingSession;
   if (!session || !window.confirm("撤销该编程会话已经写回的全部修改？")) return;
@@ -300,7 +306,7 @@ async function undoCodingSession() {
   }
 }
 
-/** 渲染会话结果，并按状态控制返工、写回和撤销按钮。 */
+/** 渲染编程消息、验证、网页来源、Diff，并按状态控制返工、写回和撤销按钮。 */
 function renderCodingSession(session) {
   state.codingSession = session;
   elements.codingSession.classList.remove("hidden");
@@ -344,7 +350,7 @@ function renderCodingSession(session) {
   elements.codingSessionSelect.value = session.session_id;
 }
 
-/** 并行读取服务能力、审查历史和编程会话历史。 */
+/** 并行读取服务能力，再加载审查历史和编程会话历史。 */
 async function initialize() {
   try {
     const [health, runtimes, config] = await Promise.all([
@@ -454,7 +460,20 @@ async function submitReview(event) {
     return;
   }
   try {
-    setLoading(true, "正在进行只读审查", "收集 Python 文件并生成结构化证据…");
+    const workflowMode = elements.reviewModeSelect.value;
+    if (
+      workflowMode === "review_and_fix_all" &&
+      !window.confirm(
+        "一键模式会自动批准本轮全部可修复 Finding，并在隔离 Worktree 验证后写回。是否继续？",
+      )
+    ) {
+      return;
+    }
+    setLoading(
+      true,
+      workflowMode === "review_and_fix_all" ? "正在审查并修复" : "正在进行只读审查",
+      "中心 Agent 正在协调审查、结构化交接与验证…",
+    );
     const run = await api("/api/reviews", {
       method: "POST",
       body: JSON.stringify({
@@ -462,11 +481,16 @@ async function submitReview(event) {
         scope: elements.scopeSelect.value,
         runtime: elements.runtimeSelect.value,
         include_ruff: elements.ruffToggle.checked,
+        workflow_mode: workflowMode,
       }),
     });
     renderRun(run);
     await refreshRuns();
-    showToast(`审查完成：发现 ${run.findings.length} 个问题。`);
+    showToast(
+      workflowMode === "review_and_fix_all"
+        ? `一键流程完成：发现 ${run.findings.length} 个问题。`
+        : `审查完成：发现 ${run.findings.length} 个问题。`,
+    );
   } catch (error) {
     showToast(error.message, true);
   } finally {
@@ -486,9 +510,58 @@ function renderRun(run) {
   renderPipeline(run.status);
   renderMetrics(run);
   renderFindings(run);
+  renderCoordinator(run);
   renderPatch(run.patch);
   renderRunList();
   document.querySelector("#resultPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/** 原样渲染中心 Agent 消息；结构化 Finding 仍由 renderFindings 独立负责。 */
+function renderCoordinator(run) {
+  const messages = run.coordinator_messages || [];
+  elements.coordinatorMessages.innerHTML = messages.length
+    ? messages
+        .map(
+          (message) => `
+            <div class="coordinator-message ${message.role === "user" ? "user" : "assistant"}">
+              <strong>${message.role === "user" ? "你" : "中心 Agent"}</strong>
+              <div>${renderSafeMarkdown(message.content)}</div>
+              ${
+                message.finding_ids?.length
+                  ? `<small>关联 Finding：${message.finding_ids.map(escapeHtml).join("、")}</small>`
+                  : ""
+              }
+            </div>
+          `,
+        )
+        .join("")
+    : '<div class="empty-mini">还没有中心 Agent 对话。</div>';
+  elements.coordinatorMessages.scrollTop = elements.coordinatorMessages.scrollHeight;
+}
+
+/** 把追问和当前勾选 Finding ID交给只读中心 Agent，不触发修复。 */
+async function askCoordinator(event) {
+  event.preventDefault();
+  if (!state.currentRun) return;
+  const message = elements.coordinatorInput.value.trim();
+  if (!message) return;
+  try {
+    setLoading(true, "中心 Agent 正在读取证据", "正在读取 Finding、Diff 和验证结果…");
+    const run = await api(`/api/reviews/${state.currentRun.run_id}/messages`, {
+      method: "POST",
+      body: JSON.stringify({
+        message,
+        finding_ids: selectedFindingIds(),
+      }),
+    });
+    elements.coordinatorInput.value = "";
+    renderRun(run);
+    await refreshRuns();
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    setLoading(false);
+  }
 }
 
 /** 按 RunStatus 映射五阶段进度条；仅用于展示，不驱动后端状态。 */
@@ -884,8 +957,10 @@ elements.refreshRunsButton.addEventListener("click", async () => {
   }
 });
 elements.approveButton.addEventListener("click", approveSelected);
+// 追问入口只调用中心 Agent 的只读消息 API。
+elements.coordinatorForm.addEventListener("submit", askCoordinator);
 elements.copyDiffButton.addEventListener("click", copyDiff);
-// 浏览器只调用后端 API，不直接读写仓库。
+// 编程模式所有用户动作仍只调用后端 API，浏览器不直接读写仓库。
 elements.codingForm.addEventListener("submit", startCodingSession);
 elements.codingFollowupForm.addEventListener("submit", continueCodingSession);
 elements.codingApplyButton.addEventListener("click", applyCodingSession);

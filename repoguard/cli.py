@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .benchmark import RuntimeBenchmark, write_benchmark_report
 from .coding import CodingService
+from .coordinator import ReviewCoordinator
 from .demo import create_demo_repository
 from .models import (
     ApprovalRequest,
@@ -19,6 +20,7 @@ from .models import (
     CodingTaskRequest,
     ReviewRequest,
     ReviewScope,
+    ReviewWorkflowMode,
 )
 from .pipeline import ReviewService
 from .runtimes import runtime_capabilities
@@ -51,6 +53,8 @@ def _build_parser() -> argparse.ArgumentParser:
     review.add_argument("--base-ref")
     review.add_argument("--runtime", default="native")
     review.add_argument("--no-ruff", action="store_true")
+
+    review.add_argument("--fix-all", action="store_true")
     review.add_argument("--json", action="store_true")
     review.set_defaults(handler=_review)
 
@@ -93,7 +97,6 @@ def _build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--json", action="store_true")
     benchmark.set_defaults(handler=_benchmark)
 
-    # 这五个命令共用 CodingService，让终端也能创建会话、持续返工、写回和撤销。
     code = subparsers.add_parser("code", help="Start a persistent coding Agent session")
     code.add_argument("repository")
     code.add_argument("instruction")
@@ -129,15 +132,20 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _review(args: argparse.Namespace) -> int:
-    """运行只读审查，可输出人类摘要或完整 JSON。"""
+    """运行只读审查或显式一键修复，可输出人类摘要或完整 JSON。"""
 
-    run = ReviewService().review(
+    run = ReviewCoordinator().start(
         ReviewRequest(
             repository=args.repository,
             scope=ReviewScope(args.scope),
             base_ref=args.base_ref,
             runtime=args.runtime,
             include_ruff=not args.no_ruff,
+            workflow_mode=(
+                ReviewWorkflowMode.review_and_fix_all
+                if args.fix_all
+                else ReviewWorkflowMode.review_only
+            ),
         )
     )
     if args.json:
@@ -150,7 +158,7 @@ def _review(args: argparse.Namespace) -> int:
 def _approve(args: argparse.Namespace) -> int:
     """显式批准指定 Finding，并用退出码反映是否成功写回。"""
 
-    run = ReviewService().approve_and_fix(
+    run = ReviewCoordinator().repair_selected(
         args.run_id,
         ApprovalRequest(
             finding_ids=args.finding_ids,
@@ -367,4 +375,9 @@ def _print_coding_session(session: CodingSession, *, as_json: bool) -> None:
 
 
 if __name__ == "__main__":
+    """检查当前文件是否作为主程序直接运行
+        如果是直接运行：
+            调用 main()   main() 解析命令并返回退出码
+            使用 SystemExit 把返回值设置为进程退出码
+        如果当前文件只是被其他模块 import   不自动执行 main()"""
     raise SystemExit(main())

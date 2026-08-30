@@ -7,7 +7,9 @@
     ↓ HTTP/JSON
 FastAPI API
     ↓
-ReviewRequest
+中心协调 Agent / ReviewRequest
+    ├─ review_only：只审查并等待逐条审批
+    └─ review_and_fix_all：预先授权全部可修复 Finding
     ↓
 GitWorkspace 预检
     ├─ 校验 Git 仓库 / commit / branch
@@ -23,7 +25,9 @@ Skills 按规则渐进加载 + commit-bound Memory
     ↓
 Markdown / JSON 报告
     ↓
-显式 ApprovalRequest(finding_ids)
+共享 ReviewRun 保存完整 Finding
+    ↓
+显式 ApprovalRequest(finding_ids) / 一键模式自动取得全部可修复 ID
     ↓
 检查 HEAD 与 file hash 是否过期
     ↓
@@ -43,6 +47,11 @@ git apply --check → git apply 写回原仓库工作区
     ↓
 页面展示 Finding / 验证结果 / Diff
 ```
+
+中心协调层控制“调用审查、等待审批、调用修复、回答追问”的控制流；结构化 Finding、Diff
+和验证结果构成独立数据流。审查 Agent 不向修复 Agent 发送自然语言总结，而是先把完整
+`ReviewFinding` 保存到 `RunStore`，修复 Agent 再根据稳定 `finding_id` 读取同一对象。
+因此中心 Agent 可以解释问题，但不能删除、合并或改写前端逐条展示和审批的数据。
 
 前端只负责输入和结果展示，不包含审查规则、权限判断或修复逻辑。即使替换前端技术，
 后端的 ReviewService 与安全门禁也不需要重写。
@@ -64,6 +73,7 @@ git apply --check → git apply 写回原仓库工作区
 ```text
 ReviewRequest
 ReviewFinding
+CoordinatorMessage
 RuntimeEvent
 ApprovalRequest
 PatchResult
@@ -179,4 +189,4 @@ Git 仓库的目录仍然拒绝，避免未经确认记录密钥、虚拟环境�
 2. 给编程模式增加后台任务状态、取消和流式进度，避免长请求一直占用网页。
 3. 增加 PR Diff、GitHub PR 评论和 SARIF 输出，并接入 CI 小规模回归。
 4. 在容器中执行陌生仓库测试，补充 CPU、内存、时间和网络限制。
-5. 根据目标公司增加少量可插拔 Skill，不再扩展无关的多 Agent 或独立子项目。
+5. 在现有中心协调、审查和修复角色上补充并发任务与失败恢复，不再扩展无关的 Agent 或独立子项目。

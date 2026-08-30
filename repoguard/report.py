@@ -169,9 +169,15 @@ def render_markdown(run: ReviewRun) -> str:
             "claude_sdk.completed",
         }
     ]
+    """
+    遍历任务的全部事件
+
+    只保留:
+        Native/LangGraph 语义顾问完成事件
+        Claude SDK 建议事件
+    """
 
     if advisor_events:
-        # 模型建议单独成节，避免用户误以为它与 AST Finding 具有相同证据等级。
         lines.extend(
             [
                 "## 模型语义补充",
@@ -185,7 +191,6 @@ def render_markdown(run: ReviewRun) -> str:
             lines.extend([event.message.strip(), ""])
     degraded_events = [event for event in run.events if "degraded" in event.event_type]
     if degraded_events:
-        # 降级是可观察状态，但不会抹掉上面的确定性审查结论。
         lines.extend(
             [
                 "## 模型调用降级",
@@ -194,6 +199,19 @@ def render_markdown(run: ReviewRun) -> str:
                 "",
             ]
         )
+    if run.coordinator_messages:
+        lines.extend(["## 中心 Agent 协调记录", ""])
+        for message in run.coordinator_messages:
+            finding_suffix = (
+                "（Finding：" + ", ".join(message.finding_ids) + "）" if message.finding_ids else ""
+            )
+            role = "用户" if message.role == "user" else "中心 Agent"
+            lines.extend(
+                [
+                    f"- **{role} / {message.action}**{finding_suffix}：{message.content}",
+                    "",
+                ]
+            )
     if run.patch:
         lines.extend(
             [
@@ -237,6 +255,14 @@ def render_markdown(run: ReviewRun) -> str:
                     f"(exit={check.exit_code}, {check.duration_ms} ms)"
                 )
             lines.append("")
+        """
+            包含
+
+            Worktree 路径
+            实际修改的文件
+            验证结果
+            Git Diff
+        """
 
         if run.patch.verification:
             lines.extend(["### 修复后验证检查", ""])

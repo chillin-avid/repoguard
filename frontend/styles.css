@@ -317,6 +317,11 @@ h1 {
   margin-top: 18px;
 }
 
+/* 任务方式单独占一行，避免与 Runtime 和审查范围挤在一起。 */
+.workflow-field {
+  margin-top: 18px;
+}
+
 .field {
   display: grid;
   gap: 8px;
@@ -631,10 +636,72 @@ textarea:focus {
 }
 
 .findings-section,
+.coordinator-section,
 .patch-section {
   margin-top: 32px;
   padding-top: 28px;
   border-top: 1px solid var(--line);
+}
+
+/* ---------- 中心 Agent 结构化追问 ---------- */
+.coordinator-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.coordinator-messages {
+  display: grid;
+  gap: 10px;
+  max-height: 330px;
+  margin-bottom: 13px;
+  padding: 14px;
+  overflow-y: auto;
+  border: 1px solid #d5ddd7;
+  border-radius: 13px;
+  background: #f4f6f2;
+}
+
+.coordinator-message {
+  width: min(88%, 820px);
+  padding: 11px 13px;
+  border-radius: 11px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.coordinator-message.user {
+  justify-self: end;
+  background: #dfeee4;
+}
+
+.coordinator-message.assistant {
+  justify-self: start;
+  border: 1px solid #d8ddd8;
+  background: white;
+}
+
+.coordinator-message strong,
+.coordinator-message small {
+  display: block;
+}
+
+.coordinator-message small {
+  margin-top: 7px;
+  color: var(--muted);
+}
+
+.coordinator-form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.coordinator-form textarea {
+  min-height: 82px;
+  padding: 12px 14px;
+  resize: vertical;
+  line-height: 1.6;
 }
 
 .section-title-row {
@@ -1208,6 +1275,7 @@ pre {
 
   .coding-session-head,
   .coding-followup,
+  .coordinator-form,
   .coding-actions {
     align-items: stretch;
     flex-direction: column;

@@ -47,6 +47,13 @@ class RunStatus(str, Enum):
     failed = "failed"
 
 
+class ReviewWorkflowMode(str, Enum):
+    """中心协调 Agent 支持的审查入口，避免用空审批猜测用户意图。"""
+
+    review_only = "review_only"
+    review_and_fix_all = "review_and_fix_all"
+
+
 class CodingStatus(str, Enum):
     """持续对话编程任务的生命周期。"""
 
@@ -66,6 +73,7 @@ class ReviewRequest(BaseModel):
     base_ref: str | None = None
     runtime: str = "native"
     include_ruff: bool = True
+    workflow_mode: ReviewWorkflowMode = ReviewWorkflowMode.review_only
 
 
 class ReviewFinding(BaseModel):
@@ -115,7 +123,7 @@ class PatchResult(BaseModel):
     changed_files: list[str] = Field(default_factory=list)
     worktree_path: str = ""
     diff: str = ""
-    # 修复前的测试或语法检查结果，用来区分仓库旧失败和补丁新回归。
+
     baseline_verification: VerificationResult | None = None
     verification: VerificationResult | None = None
     runtime_used: str = ""
@@ -136,6 +144,23 @@ class RuntimeEvent(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
 
 
+class CoordinatorMessage(BaseModel):
+    """中心协调 Agent 的持久化消息，只引用结构化结果而不替代 Finding。"""
+
+    role: str
+    content: str
+    action: str = "message"
+    finding_ids: list[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ReviewFollowupRequest(BaseModel):
+    """用户针对一次审查结果继续提问时提交的消息和可选 Finding 范围。"""
+
+    message: str = Field(..., min_length=2, max_length=8000)
+    finding_ids: list[str] = Field(default_factory=list)
+
+
 class ReviewRun(BaseModel):
     """一次完整审查任务的聚合根对象。"""
 
@@ -150,6 +175,8 @@ class ReviewRun(BaseModel):
     findings: list[ReviewFinding] = Field(default_factory=list)
     events: list[RuntimeEvent] = Field(default_factory=list)
     activated_skills: list[str] = Field(default_factory=list)
+
+    coordinator_messages: list[CoordinatorMessage] = Field(default_factory=list)
     patch: PatchResult | None = None
     report_path: str = ""
     error: str | None = None
@@ -228,7 +255,7 @@ class CodingSession(BaseModel):
     events: list[RuntimeEvent] = Field(default_factory=list)
     agent_turns: int = 0
     patch_submissions: int = 0
-    # 累计保存模型 API 返回的 Token 用量，测评时可以按真实单价计算成本。
+
     input_tokens: int = 0
     cached_input_tokens: int = 0
     output_tokens: int = 0
