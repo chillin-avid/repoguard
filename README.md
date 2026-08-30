@@ -184,7 +184,7 @@ python -m repoguard.cli code-undo <session_id>
 | `langgraph` | StateGraph 在模型决策与工具执行间循环，验证失败可回到修复节点 | 是；缺失时降级 | 已完成并测试 |
 | `claude_sdk` | Claude SDK 自主调用审查、Finding、Patch 和验证 MCP 工具 | 是；缺失时降级 | 已完成并测试 |
 
-三套 Runtime 复用同一组 `ReviewRequest`、`ReviewFinding`、工具、审批、验证和报告，
+三套 Runtime 复用同一组 ReviewRequest、ReviewFinding、工具、审批、验证和报告，
 更换框架不会复制底层业务组件。Native 自己实现模型—工具—观察循环；LangGraph 用条件
 状态图保存决策、工具结果和验证反馈；Claude SDK 通过进程内 MCP 工具自行决定调查与
 修复步骤。三者都能提交证据绑定的语义 Finding，并在人工审批后生成 Patch、运行验证、
@@ -220,9 +220,9 @@ Claude Agent SDK + DeepSeek 官方 Anthropic-compatible API
 确定性 Finding + Agent 语义 Finding + 已验证 Patch
 ```
 
-这里复用的是 `GitWorkspace`、`ProjectPolicyAnalyzer`、`RuffAnalyzer` 等框架中立组件，不是
-`NativeReviewRuntime` 的最终结果。只有 SDK、网络或模型链路失败时，Runtime 才直接
-调用同一组确定性分析器兜底，并明确记录 `claude_sdk.degraded`。
+这里复用的是 GitWorkspace、ProjectPolicyAnalyzer、RuffAnalyzer 等框架中立组件，不是
+NativeReviewRuntime 的最终结果。只有 SDK、网络或模型链路失败时，Runtime 才直接
+调用同一组确定性分析器兜底，并明确记录 claude_sdk.degraded。
 
 三套实现的同仓库 Smoke Test、耗时和一致性门禁见
 [docs/RUNTIME_COMPARISON.md](docs/RUNTIME_COMPARISON.md)。
@@ -239,6 +239,7 @@ python -m repoguard.cli benchmark
 JSON 明细和 Markdown 摘要默认写入 `data/benchmarks/`。改造后的测评会同时统计确定性安全
 规则与有代码证据的 Agent 语义 Finding，修复率也会调用被测 Runtime 自己的修复 Agent，
 不再把三套框架强制锁成相同结果。完整口径见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
+121 条全量测评结果见 [docs/BENCHMARK_RESULTS.md](docs/BENCHMARK_RESULTS.md)。
 
 ## HelloAgents 在哪里
 
@@ -277,7 +278,7 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements-frameworks.txt
 ```
 
-如果 `.env` 已配置 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL_ID`，LangGraph 会
+如果 `.env` 已配置 LLM_BASE_URL、LLM_API_KEY 和 LLM_MODEL_ID，LangGraph 会
 使用这组 OpenAI-compatible 配置。Claude SDK 需要额外配置 `ANTHROPIC_BASE_URL`、
 `ANTHROPIC_API_KEY` 和 `CLAUDE_COMPAT_MODEL`，并直接调用模型厂商官方提供的
 Anthropic-compatible 接口。可执行以下命令检查状态：
