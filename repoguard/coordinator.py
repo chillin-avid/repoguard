@@ -321,6 +321,7 @@ class ReviewCoordinator:
             else:
                 answer, run = self._fallback_action(run, request, selected)
         except Exception as exc:
+            run = self.service.get(run_id)
             run.events.append(
                 RuntimeEvent(
                     event_type="coordinator.agent.degraded",
