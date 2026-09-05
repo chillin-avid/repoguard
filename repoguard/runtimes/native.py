@@ -80,7 +80,10 @@ class NativeReviewRuntime(ReviewRuntime):
                     "静态工具返回 recommended_skills 时，先调用 load_skill 读取相关领域说明，再形成结论。"
                     "证据必须逐字来自代码。无论静态工具是否发现问题，都必须至少调用一次 "
                     "read_code_context（可从收集到的第一个文件第 1 行开始），不得只运行静态"
-                    "工具就结束。不得修改仓库。完成后调用 finish_review。"
+                    "工具就结束。run_policy_review 若返回 RG000 语法错误，必须对每个对应文件"
+                    "调用 read_code_context，结合错误位置检查其他明显语法问题；补充结论必须"
+                    "引用真实代码，且不得声称已经穷尽该文件的全部语法错误。不得修改仓库。"
+                    "完成后调用 finish_review。"
                 ),
                 user_prompt=(
                     "审查当前 Git 仓库。Ruff="
@@ -114,6 +117,12 @@ class NativeReviewRuntime(ReviewRuntime):
                         raise RuntimeError(
                             "Native agent omitted required evidence tools: "
                             + ", ".join(sorted(missing))
+                        )
+                    unread_syntax_files = tools.unread_syntax_error_files()
+                    if unread_syntax_files:
+                        raise RuntimeError(
+                            "Native agent omitted syntax-error file context: "
+                            + ", ".join(sorted(unread_syntax_files))
                         )
                     break
                 except Exception as exc:

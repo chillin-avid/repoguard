@@ -239,6 +239,7 @@ class ReviewAgentTools:
         self.ruff_findings: list[ReviewFinding] = []
         self.agent_findings: list[ReviewFinding] = []
         self.called_tools: set[str] = set()
+        self.read_files: set[str] = set()
         self.events: list[RuntimeEvent] = []
         self.finished = False
 
@@ -343,6 +344,18 @@ class ReviewAgentTools:
             self.files = self.workspace.python_files(self.request.scope, self.request.base_ref)
         return self.files
 
+    def syntax_error_files(self) -> set[str]:
+        """返回项目规则已经确认存在 Python 语法错误的文件。"""
+        return {
+            finding.file_path.replace("\\", "/")
+            for finding in self.policy_findings
+            if finding.rule_id == "RG000"
+        }
+
+    def unread_syntax_error_files(self) -> set[str]:
+        """返回尚未由 Agent 读取上下文的语法错误文件。"""
+        return self.syntax_error_files() - self.read_files
+
     def execute(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """统一接收模型的工具调用请求，根据工具名称找到对应处理函数，并记录工具执行成功或失败事件。"""
 
@@ -426,6 +439,7 @@ class ReviewAgentTools:
         """读取审查范围内某个文件指定行附近的代码，并添加行号后返回给模型。"""
         relative, path = self._allowed_path(str(args.get("file_path", "")))
         lines = self.workspace.read_text(path).splitlines()
+        self.read_files.add(relative)
         requested = max(int(args.get("line_start", 1)), 1)
         context = max(0, min(int(args.get("context_lines", 8)), 30))
         start = max(1, requested - context)
@@ -555,6 +569,12 @@ class ReviewAgentTools:
 
     def _finish_review(self, _args: dict[str, Any]) -> dict[str, Any]:
         """记录模型已经主动结束本次审查。"""
+        unread = self.unread_syntax_error_files()
+        if unread:
+            raise ValueError(
+                "Read code context for every syntax-error file before finishing: "
+                + ", ".join(sorted(unread))
+            )
         self.finished = True
         return {"accepted": True}
 

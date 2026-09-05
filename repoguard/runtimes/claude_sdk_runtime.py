@@ -114,6 +114,9 @@ class ClaudeSdkReviewRuntime(ReviewRuntime):
                 + "，并对高风险和语义不确定问题使用 read_code_context、search_code 调查。"
                 "静态工具返回 recommended_skills 时调用 load_skill 读取相关领域说明；"
                 "无论静态结果是否为空，都必须至少调用一次 read_code_context；"
+                "run_policy_review 若返回 RG000 语法错误，必须对每个对应文件调用 "
+                "read_code_context，结合错误位置检查其他明显语法问题；补充结论必须引用"
+                "真实代码，且不得声称已经穷尽该文件的全部语法错误。"
                 "发现静态工具没有覆盖且证据真实存在的风险时调用 submit_finding；如果只是补充"
                 "已有静态 Finding，填写 related_finding_id 合并，同位置但不同问题不要关联，"
                 "只有简单修复不足时才设置 requires_agent_repair。完成后调用"
@@ -133,6 +136,12 @@ class ClaudeSdkReviewRuntime(ReviewRuntime):
         if missing:
             raise RuntimeError(
                 "Claude SDK omitted required evidence tools: " + ", ".join(sorted(missing))
+            )
+        unread_syntax_files = tools.unread_syntax_error_files()
+        if unread_syntax_files:
+            raise RuntimeError(
+                "Claude SDK omitted syntax-error file context: "
+                + ", ".join(sorted(unread_syntax_files))
             )
         findings = tools.findings(agent_completed=True)
         return (

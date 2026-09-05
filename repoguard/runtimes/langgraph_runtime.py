@@ -204,7 +204,10 @@ class LangGraphReviewRuntime(ReviewRuntime):
                     "设置 requires_agent_repair。无论静态结果是否为空，都必须"
                     "在静态结果给出 recommended_skills 时调用 load_skill 读取相关领域说明；"
                     "至少调用一次 read_code_context，可从第一个文件第 1 行开始；不得只运行"
-                    "静态工具就结束。完成后调用 finish_review。"
+                    "静态工具就结束。run_policy_review 若返回 RG000 语法错误，必须对每个对应"
+                    "文件调用 read_code_context，结合错误位置检查其他明显语法问题；补充结论"
+                    "必须引用真实代码，且不得声称已经穷尽该文件的全部语法错误。完成后调用 "
+                    "finish_review。"
                 ),
                 user_prompt=(
                     f"审查范围={request.scope.value}，Ruff={request.include_ruff}。历史记忆："
@@ -236,6 +239,12 @@ class LangGraphReviewRuntime(ReviewRuntime):
                         raise RuntimeError(
                             "LangGraph agent omitted required evidence tools: "
                             + ", ".join(sorted(missing))
+                        )
+                    unread_syntax_files = tools.unread_syntax_error_files()
+                    if unread_syntax_files:
+                        raise RuntimeError(
+                            "LangGraph agent omitted syntax-error file context: "
+                            + ", ".join(sorted(unread_syntax_files))
                         )
                     result = candidate
                     break

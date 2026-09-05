@@ -138,6 +138,55 @@ def test_native_agent_chooses_tools_and_submits_semantic_finding(
     assert not any("degraded" in event.event_type for event in analysis.events)
 
 
+def test_syntax_error_file_must_be_read_before_finish(tmp_path: Path) -> None:
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    (repository / "broken.py").write_text(
+        "def broken(:\n    return 1\n",
+        encoding="utf-8",
+    )
+    (repository / "safe.py").write_text("value = 1\n", encoding="utf-8")
+    initialize_git_repository(repository)
+
+    tools = ReviewAgentTools(
+        GitWorkspace(repository),
+        ReviewRequest(repository=str(repository), include_ruff=False),
+        runtime="test",
+    )
+    assert tools.execute("collect_scope", {})["ok"]
+    policy_result = tools.execute("run_policy_review", {})
+    assert policy_result["ok"]
+    assert any(item.rule_id == "RG000" for item in tools.policy_findings)
+    assert tools.unread_syntax_error_files() == {"broken.py"}
+
+    assert tools.execute(
+        "read_code_context",
+        {"file_path": "safe.py", "line_start": 1, "context_lines": 1},
+    )["ok"]
+    assert tools.read_files == {"safe.py"}
+    assert tools.unread_syntax_error_files() == {"broken.py"}
+
+    blocked = tools.execute("finish_review", {})
+    assert not blocked["ok"]
+    assert not tools.finished
+
+    assert tools.execute(
+        "read_code_context",
+        {"file_path": "broken.py", "line_start": 1, "context_lines": 3},
+    )["ok"]
+    assert tools.read_files == {"safe.py", "broken.py"}
+    assert tools.unread_syntax_error_files() == set()
+
+    finished = tools.execute("finish_review", {})
+    assert finished["ok"]
+    assert tools.finished
+    syntax_finding = next(
+        item for item in tools.findings(agent_completed=True) if item.rule_id == "RG000"
+    )
+    assert syntax_finding.auto_fixable
+    assert syntax_finding.metadata["fix_strategy"] == "agent"
+
+
 @pytest.mark.skipif(
     importlib.util.find_spec("langgraph") is None,
     reason="LangGraph is an optional framework dependency",
