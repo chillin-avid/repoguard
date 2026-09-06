@@ -124,6 +124,7 @@ class PatchResult(BaseModel):
     worktree_path: str = ""
     diff: str = ""
 
+    # 修复前状态只作对照；旧失败不阻止修复，最终验证仍决定是否写回。
     baseline_verification: VerificationResult | None = None
     verification: VerificationResult | None = None
     runtime_used: str = ""

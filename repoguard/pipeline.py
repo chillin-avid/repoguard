@@ -152,40 +152,24 @@ class ReviewService:
 
         try:
             workspace.create_isolated_worktree(worktree_path, run.commit_sha)
-            # 先证明仓库在修改前的测试或语法检查可以通过。若基线已经失败，
-            # 此时无法可靠判断修复后的失败是谁引入的，因此停止自动修改并保留证据。
-            baseline_verification = None
-            if approval.run_tests:
-                baseline_verification = self.verifier.verify(
-                    worktree_path,
-                    run_tests=True,
-                    run_ruff=False,
+            # 基线只记录旧状态；最终验证失败时仍不会写回原仓库。
+            baseline_verification = self.verifier.verify(
+                worktree_path,
+                run_tests=approval.run_tests,
+                run_ruff=False,
+            )
+            run.events.append(
+                RuntimeEvent(
+                    event_type="verification.baseline_recorded",
+                    message="Recorded pre-repair syntax and test baseline",
+                    data={
+                        "passed": baseline_verification.passed,
+                        "checks": [
+                            check.model_dump() for check in baseline_verification.checks
+                        ],
+                    },
                 )
-                if not baseline_verification.passed:
-                    run.patch = PatchResult(
-                        approved_finding_ids=approval.finding_ids,
-                        worktree_path=str(worktree_path),
-                        baseline_verification=baseline_verification,
-                        runtime_used=run.runtime_used,
-                    )
-                    run.status = RunStatus.verification_failed
-                    run.events.append(
-                        RuntimeEvent(
-                            event_type="verification.baseline_failed",
-                            message=(
-                                "Repository tests or syntax checks already failed before repair"
-                            ),
-                            data={
-                                "checks": [
-                                    check.model_dump() for check in baseline_verification.checks
-                                ]
-                            },
-                        )
-                    )
-                    run.report_path = str(write_report(run, self.store.root))
-                    self.store.save(run)
-                    self.memory.remember(run)
-                    return run
+            )
             runtime = build_runtime(run.runtime_used)
             runtime.set_memory_context(
                 self.memory.context_for_review(run.repository_id, run.commit_sha)
@@ -202,6 +186,14 @@ class ReviewService:
             verification = repair.verification
             if verification is None:
                 raise RuntimeError("Runtime repair returned no verification evidence")
+            policy_delta = self.verifier.verify_policy_delta(
+                worktree_path,
+                run.findings,
+                selected,
+            )
+            if policy_delta is not None:
+                verification.checks.append(policy_delta)
+                verification.passed = verification.passed and policy_delta.passed
             run.events.extend(repair.events)
 
             # 修复成功不等于任务成功；只有验证通过并成功写回原仓库才标记 fixed。
@@ -339,11 +331,11 @@ class ReviewService:
         _git_apply(worktree_path, old_patch.diff, check=True)
         _git_apply(worktree_path, old_patch.diff)
 
-        baseline = None
-        if approval.run_tests:
-            baseline = self.verifier.verify(worktree_path, run_tests=True, run_ruff=False)
-            if not baseline.passed:
-                raise RuntimeError("The currently applied repair does not pass its baseline checks")
+        baseline = self.verifier.verify(
+            worktree_path,
+            run_tests=approval.run_tests,
+            run_ruff=False,
+        )
 
         runtime = build_runtime(run.runtime_used)
         runtime.set_memory_context(
@@ -357,7 +349,17 @@ class ReviewService:
             fixer=self.fixer,
             verifier=self.verifier,
         )
-        if repair.verification is None or not repair.verification.passed:
+        if repair.verification is None:
+            raise RuntimeError("The revised repair returned no verification evidence")
+        policy_delta = self.verifier.verify_policy_delta(
+            worktree_path,
+            run.findings,
+            selected,
+        )
+        if policy_delta is not None:
+            repair.verification.checks.append(policy_delta)
+            repair.verification.passed = repair.verification.passed and policy_delta.passed
+        if not repair.verification.passed:
             raise RuntimeError("The revised repair did not pass verification; the current fix was kept")
 
         changed_files = sorted(set(old_patch.changed_files) | set(repair.changed_files))

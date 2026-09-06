@@ -9,7 +9,11 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from .analyzers import RUFF_BASELINE_SELECT, RuffAnalyzer
+from .analyzers import (
+    RUFF_BASELINE_SELECT,
+    ProjectPolicyAnalyzer,
+    RuffAnalyzer,
+)
 from .config import settings
 from .models import CommandResult, ReviewFinding, ReviewScope, VerificationResult
 from .workspace import GitWorkspace, process_environment
@@ -27,6 +31,11 @@ PYTEST_IGNORED_DIRECTORIES = {
     ".pytest_cache",
     ".ruff_cache",
 }
+
+
+def _policy_finding_key(finding: ReviewFinding) -> str:
+    evidence = " ".join(finding.evidence.split())
+    return "\0".join((finding.rule_id, finding.file_path, evidence))
 
 
 def pytest_test_files(worktree: Path) -> list[Path]:
@@ -109,6 +118,85 @@ class Verifier:
         return VerificationResult(
             passed=bool(checks) and all(check.passed for check in checks),
             checks=checks,
+        )
+
+    def verify_policy_delta(
+        self,
+        worktree: Path,
+        baseline_findings: list[ReviewFinding],
+        approved_findings: list[ReviewFinding],
+    ) -> CommandResult | None:
+        """确认获批项目规则已消失，且目标文件没有新增项目策略问题。"""
+
+        policy_sources = {"policy_ast", "static_ast"}
+        approved_policy = [
+            item for item in approved_findings if item.source in policy_sources
+        ]
+        if not approved_policy:
+            return None
+
+        start = time.perf_counter()
+        workspace = GitWorkspace(worktree)
+        relative_files = sorted({item.file_path for item in approved_policy})
+        files: list[Path] = []
+        missing: list[str] = []
+        for relative in relative_files:
+            candidate = (workspace.root / relative).resolve()
+            try:
+                candidate.relative_to(workspace.root)
+            except ValueError:
+                missing.append(relative)
+                continue
+            if not candidate.is_file() or candidate.is_symlink():
+                missing.append(relative)
+                continue
+            files.append(candidate)
+
+        current_findings = ProjectPolicyAnalyzer().analyze(workspace, files) if files else []
+        target_files = set(relative_files)
+        baseline_counts = Counter(
+            _policy_finding_key(item)
+            for item in baseline_findings
+            if item.source in policy_sources and item.file_path in target_files
+        )
+        approved_counts = Counter(_policy_finding_key(item) for item in approved_policy)
+        current_counts = Counter(
+            _policy_finding_key(item)
+            for item in current_findings
+            if item.source in policy_sources
+        )
+        allowed_counts = baseline_counts.copy()
+        for key, count in approved_counts.items():
+            allowed_counts[key] = max(allowed_counts.get(key, 0) - count, 0)
+        violations = [
+            (key, count, allowed_counts.get(key, 0))
+            for key, count in current_counts.items()
+            if count > allowed_counts.get(key, 0)
+        ]
+        duration = int((time.perf_counter() - start) * 1000)
+        if missing or violations:
+            details = [f"missing approved file: {relative}" for relative in missing]
+            for key, current, allowed in sorted(violations):
+                rule_id, file_path, evidence = key.split("\0", 2)
+                details.append(
+                    f"{rule_id} {file_path}: current={current}, allowed={allowed}, "
+                    f"evidence={evidence[:200]}"
+                )
+            return CommandResult(
+                name="policy_delta",
+                command=["ProjectPolicyAnalyzer", *relative_files],
+                exit_code=1,
+                passed=False,
+                duration_ms=duration,
+                stderr="\n".join(details)[:MAX_OUTPUT_CHARS],
+            )
+        return CommandResult(
+            name="policy_delta",
+            command=["ProjectPolicyAnalyzer", *relative_files],
+            exit_code=0,
+            passed=True,
+            duration_ms=duration,
+            stdout="Approved project-policy findings disappeared without new policy findings.",
         )
 
     def capture_ruff_baseline(self, worktree: Path) -> dict[str, int]:

@@ -10,11 +10,14 @@ import pytest
 from conftest import initialize_git_repository
 
 import repoguard.pipeline as pipeline_module
+from repoguard.analyzers import ProjectPolicyAnalyzer
 from repoguard.config import settings
 from repoguard.memory import ProjectMemory
 from repoguard.models import ApprovalRequest, ReviewRequest, RunStatus
 from repoguard.pipeline import ReviewService
+from repoguard.runtimes.base import RuntimeRepair
 from repoguard.storage import RunStore
+from repoguard.workspace import GitWorkspace
 
 
 def _repository(root: Path) -> Path:
@@ -277,11 +280,11 @@ def test_ruff_safe_fix_is_verified_applied_and_reversible(tmp_path: Path) -> Non
     )
 
 
-def test_failed_test_baseline_stops_repair_before_runtime(
+def test_failed_test_baseline_is_recorded_without_blocking_repair(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """修复前测试已经失败时，不调用模型或修复器，也不改写原仓库。"""
+    """旧失败保留为基线，修复仍执行；最终失败时不写回原仓库。"""
 
     repository = _repository(tmp_path / "repository")
     (repository / "tests" / "test_existing_failure.py").write_text(
@@ -302,10 +305,44 @@ def test_failed_test_baseline_stops_repair_before_runtime(
     run = service.review(ReviewRequest(repository=str(repository), include_ruff=True))
     finding = next(item for item in run.findings if item.auto_fixable)
 
-    def runtime_must_not_start(_name: str) -> object:
-        raise AssertionError("repair runtime should not start after a failed baseline")
+    repair_started = False
 
-    monkeypatch.setattr(pipeline_module, "build_runtime", runtime_must_not_start)
+    class FakeRepairRuntime:
+        runtime_name = "native"
+
+        def set_memory_context(self, _context: object) -> None:
+            return None
+
+        def repair(
+            self,
+            worktree: Path,
+            findings,
+            *,
+            run_tests: bool,
+            run_ruff: bool,
+            fixer,
+            verifier,
+        ) -> RuntimeRepair:
+            nonlocal repair_started
+            repair_started = True
+            changed_files = fixer.apply(worktree, findings)
+            verification = verifier.verify(
+                worktree,
+                run_tests=run_tests,
+                run_ruff=run_ruff,
+            )
+            return RuntimeRepair(
+                changed_files=changed_files,
+                verification=verification,
+                events=[],
+                attempts=1,
+            )
+
+    monkeypatch.setattr(
+        pipeline_module,
+        "build_runtime",
+        lambda _name: FakeRepairRuntime(),
+    )
     result = service.approve_and_fix(
         run.run_id,
         ApprovalRequest(
@@ -319,9 +356,49 @@ def test_failed_test_baseline_stops_repair_before_runtime(
     assert result.patch is not None
     assert result.patch.baseline_verification is not None
     assert not result.patch.baseline_verification.passed
-    assert result.patch.changed_files == []
+    assert repair_started
+    assert result.patch.changed_files == ["unsafe.py"]
+    assert result.patch.verification is not None
+    assert not result.patch.verification.passed
     assert "return eval(raw)" in (repository / "unsafe.py").read_text(encoding="utf-8")
-    assert any(event.event_type == "verification.baseline_failed" for event in result.events)
+    assert any(event.event_type == "verification.baseline_recorded" for event in result.events)
+
+
+def test_policy_delta_requires_approved_ast_findings_to_disappear(
+    tmp_path: Path,
+) -> None:
+    """获批 RG000、RG010 在修复后必须消失。"""
+
+    repository = tmp_path / "policy-repository"
+    repository.mkdir()
+    (repository / "broken.py").write_text(
+        "def broken(:\n    return 1\n",
+        encoding="utf-8",
+    )
+    (repository / "worker.py").write_text(
+        "import subprocess\n\nsubprocess.run(['echo', 'ok'])\n",
+        encoding="utf-8",
+    )
+    initialize_git_repository(repository)
+    workspace = GitWorkspace(repository)
+    files = [repository / "broken.py", repository / "worker.py"]
+    baseline = ProjectPolicyAnalyzer().analyze(workspace, files)
+    approved = [item for item in baseline if item.rule_id in {"RG000", "RG010"}]
+    verifier = pipeline_module.Verifier()
+
+    unchanged = verifier.verify_policy_delta(repository, baseline, approved)
+    assert unchanged is not None and not unchanged.passed
+
+    (repository / "broken.py").write_text(
+        "def broken():\n    return 1\n",
+        encoding="utf-8",
+    )
+    (repository / "worker.py").write_text(
+        "import subprocess\n\nsubprocess.run(['echo', 'ok'], timeout=5)\n",
+        encoding="utf-8",
+    )
+    fixed = verifier.verify_policy_delta(repository, baseline, approved)
+    assert fixed is not None and fixed.passed
 
 
 def test_ruff_delta_allows_old_unapproved_issue_but_rejects_new_issue(
